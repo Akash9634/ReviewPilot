@@ -1,0 +1,314 @@
+# ReviewPilot — Development Plan
+
+## Project Goal
+
+Build an AI-powered Pull Request Review, Security Analysis and Automated Quality Assurance Platform that integrates with GitHub.
+
+## Current Progress
+
+- Current day: Day 1
+- Current step: 1.9 — Run the application using Uvicorn
+- Project status: In progress
+- Last verified milestone: 1.8 — Implement root and health-check endpoints
+
+Follow AGENTS.md throughout development.
+
+Complete one step at a time. Mark a step complete only after successful verification and user confirmation.
+
+The seven-day timeline is a target, not a strict deadline.
+
+---
+
+# Day 1 — Python Setup and FastAPI Fundamentals
+
+## Objective
+
+Create a working Python backend from scratch and understand the development environment.
+
+### Tasks
+
+- [x] 1.1 Verify Python, pip, Git and VS Code setup.
+- [x] 1.2 Initialize ReviewPilot Git repository.
+- [x] 1.3 Create backend directory and .gitignore.
+- [x] 1.4 Create and activate Python virtual environment.
+- [x] 1.5 Understand and install FastAPI and Uvicorn.
+- [x] 1.6 Understand requirements.txt and dependency management.
+- [x] 1.7 Create the first FastAPI application.
+- [x] 1.8 Implement root and health-check endpoints.
+- [ ] 1.9 Run the application using Uvicorn.
+- [ ] 1.10 Explore Swagger documentation.
+- [ ] 1.11 Learn Pydantic models, type hints and request validation.
+- [ ] 1.12 Understand synchronous and asynchronous functions.
+- [ ] 1.13 Install and understand Pytest and TestClient dependencies.
+- [ ] 1.14 Write and execute the first backend tests.
+- [ ] 1.15 Update documentation and complete knowledge review.
+
+## Completion Criteria
+
+- FastAPI backend runs locally.
+- Health-check endpoint returns a successful response.
+- Automated tests pass.
+- Virtual environments and dependency management are understood.
+
+---
+
+# Day 2 — GitHub Integration and Webhooks
+
+## Objective
+
+Detect real Pull Request events and automatically interact with GitHub.
+
+### Tasks
+
+- [ ] 2.1 Understand GitHub REST API and Webhooks.
+- [ ] 2.2 Understand PR numbers, Git diffs, branches and commit SHAs.
+- [ ] 2.3 Create a separate ReviewPilot-Demo-App repository.
+- [ ] 2.4 Create sample code files and a test Pull Request.
+- [ ] 2.5 Understand GitHub authentication and permissions.
+- [ ] 2.6 Configure environment variables and .env.example.
+- [ ] 2.7 Install and understand HTTPX.
+- [ ] 2.8 Create a GitHub API client.
+- [ ] 2.9 Fetch PR details and changed files.
+- [ ] 2.10 Implement the GitHub webhook endpoint.
+- [ ] 2.11 Implement webhook signature verification.
+- [ ] 2.12 Configure a local development tunnel.
+- [ ] 2.13 Configure the GitHub repository webhook.
+- [ ] 2.14 Handle opened, synchronize and reopened events.
+- [ ] 2.15 Automatically publish a PR comment.
+- [ ] 2.16 Test webhook and GitHub API integration.
+- [ ] 2.17 Update documentation and complete knowledge review.
+
+## Completion Criteria
+
+Creating or updating a PR in the demo repository triggers ReviewPilot, retrieves the appropriate code changes and posts an automatic comment on the correct PR.
+
+---
+
+# Day 3 — AI-Powered Code Review
+
+## Objective
+
+Analyse PR code changes and generate meaningful review suggestions.
+
+### Tasks
+
+- [ ] 3.1 Understand LLM APIs and structured responses.
+- [ ] 3.2 Select an AI provider.
+- [ ] 3.3 Configure the AI API key securely.
+- [ ] 3.4 Install the required AI dependencies.
+- [ ] 3.5 Create an AI review service.
+- [ ] 3.6 Analyse a small sample code snippet.
+- [ ] 3.7 Define structured review finding models.
+- [ ] 3.8 Design the code review prompt.
+- [ ] 3.9 Analyse authorized, sanitized PR changes.
+- [ ] 3.10 Classify findings by category and severity.
+- [ ] 3.11 Generate code improvement suggestions.
+- [ ] 3.12 Publish a PR review summary.
+- [ ] 3.13 Publish inline comments on valid changed lines.
+- [ ] 3.14 Associate findings with the reviewed commit SHA.
+- [ ] 3.15 Test AI integration using mocked responses.
+- [ ] 3.16 Update documentation and complete knowledge review.
+
+## Completion Criteria
+
+A PR automatically receives AI-generated review findings, explanations and suggested fixes.
+
+AI findings are clearly distinguished from verified bugs.
+
+---
+
+# Day 4 — Security and Static Code Analysis
+
+## Objective
+
+Detect security vulnerabilities and confidential information exposure using independent scanning tools.
+
+### Tasks
+
+- [ ] 4.1 Understand SAST, secret scanning and dependency scanning.
+- [ ] 4.2 Install and understand Semgrep.
+- [ ] 4.3 Run Semgrep against controlled sample code.
+- [ ] 4.4 Integrate Semgrep scan results.
+- [ ] 4.5 Install and understand Gitleaks.
+- [ ] 4.6 Scan for dummy hardcoded credentials.
+- [ ] 4.7 Redact detected sensitive information.
+- [ ] 4.8 Ensure secret scanning precedes external AI analysis.
+- [ ] 4.9 Implement a common finding model.
+- [ ] 4.10 Combine security and AI review results.
+- [ ] 4.11 Implement basic finding deduplication.
+- [ ] 4.12 Publish consolidated PR reports.
+- [ ] 4.13 Test security scanning functionality.
+- [ ] 4.14 Update documentation and complete knowledge review.
+
+### Optional Tasks
+
+- [ ] Integrate OSV-Scanner for dependency vulnerabilities.
+- [ ] Integrate Ruff for Python code quality.
+
+## Completion Criteria
+
+ReviewPilot detects supported security issues and exposed dummy credentials and reports findings without exposing secret values.
+
+---
+
+# Day 5 — Playwright and API Automation
+
+## Objective
+
+Write and execute real automated functional and regression tests.
+
+### Tasks
+
+- [ ] 5.1 Understand unit, integration, API, UI and regression testing.
+- [ ] 5.2 Extend ReviewPilot-Demo-App into a small task management application.
+- [ ] 5.3 Implement minimal login, task creation, filtering and API functionality.
+- [ ] 5.4 Create the demo application's testing environment.
+- [ ] 5.5 Install Python Playwright and Pytest dependencies.
+- [ ] 5.6 Install Playwright browser binaries.
+- [ ] 5.7 Understand browser, context and page objects.
+- [ ] 5.8 Write the first browser automation test.
+- [ ] 5.9 Learn locators, assertions and automatic waiting.
+- [ ] 5.10 Implement positive and negative UI tests.
+- [ ] 5.11 Introduce Pytest fixtures.
+- [ ] 5.12 Introduce Page Object Model.
+- [ ] 5.13 Introduce conftest.py and pytest.ini.
+- [ ] 5.14 Implement parameterized tests.
+- [ ] 5.15 Implement API automation tests using HTTPX or Requests.
+- [ ] 5.16 Capture screenshots and traces for failed UI tests.
+- [ ] 5.17 Generate machine-readable test reports.
+- [ ] 5.18 Update documentation and complete knowledge review.
+
+## Completion Criteria
+
+The demo application has working Playwright and API regression suites that can be executed locally.
+
+---
+
+# Day 6 — GitHub Actions and Quality Gates
+
+## Objective
+
+Integrate automated testing into the Pull Request review lifecycle.
+
+### Tasks
+
+- [ ] 6.1 Understand CI/CD and GitHub Actions.
+- [ ] 6.2 Understand workflows, jobs, steps and runners.
+- [ ] 6.3 Create the first GitHub Actions workflow.
+- [ ] 6.4 Configure the demo repository's PR workflow.
+- [ ] 6.5 Checkout the correct PR code.
+- [ ] 6.6 Install dependencies in the CI environment.
+- [ ] 6.7 Start the demo application.
+- [ ] 6.8 Execute API automation tests.
+- [ ] 6.9 Execute Playwright regression tests.
+- [ ] 6.10 Upload test reports and failure artifacts.
+- [ ] 6.11 Retrieve authenticated workflow results in ReviewPilot.
+- [ ] 6.12 Associate results with repository, PR number and commit SHA.
+- [ ] 6.13 Handle pending, failed and outdated workflow results.
+- [ ] 6.14 Implement basic quality gate rules.
+- [ ] 6.15 Publish a quality check status on GitHub.
+- [ ] 6.16 Configure required checks where supported.
+- [ ] 6.17 Verify the complete PR review and testing workflow.
+- [ ] 6.18 Update documentation and complete knowledge review.
+
+## Completion Criteria
+
+Creating a PR automatically triggers code review, security analysis and configured automated tests. ReviewPilot combines the results into a quality report.
+
+---
+
+# Day 7 — Persistence, Dashboard and Final Demonstration
+
+## Objective
+
+Create a demonstrable MVP with review history and documentation.
+
+### Tasks
+
+- [ ] 7.1 Understand SQLAlchemy and PostgreSQL integration.
+- [ ] 7.2 Configure PostgreSQL.
+- [ ] 7.3 Create database models for review runs and findings.
+- [ ] 7.4 Understand database migrations.
+- [ ] 7.5 Store review and test results.
+- [ ] 7.6 Implement review history APIs.
+- [ ] 7.7 Verify Node.js and npm installation.
+- [ ] 7.8 Initialize the React frontend.
+- [ ] 7.9 Connect React with FastAPI.
+- [ ] 7.10 Display PR review history.
+- [ ] 7.11 Display findings and severity counts.
+- [ ] 7.12 Display automated test results.
+- [ ] 7.13 Implement basic duplicate review prevention.
+- [ ] 7.14 Verify outdated review handling.
+- [ ] 7.15 Write complete setup and architecture documentation.
+- [ ] 7.16 Create demonstration PRs containing controlled bugs.
+- [ ] 7.17 Verify the complete end-to-end system.
+- [ ] 7.18 Document known limitations.
+- [ ] 7.19 Complete final project knowledge review.
+
+## Completion Criteria
+
+A working portfolio MVP demonstrates automatic PR detection, AI review, security scanning, test execution integration and quality reporting.
+
+If time is limited, postpone the dashboard and prioritize the complete GitHub review workflow.
+
+---
+
+# Demo Application
+
+Repository: ReviewPilot-Demo-App
+
+A small task management application used to verify ReviewPilot against real Pull Requests.
+
+Planned demonstration scenarios:
+
+- [ ] Hardcoded dummy credentials.
+- [ ] Potential security vulnerability.
+- [ ] Incorrect business logic.
+- [ ] Broken UI functionality.
+- [ ] Incorrect API response.
+- [ ] Missing input validation.
+- [ ] Code quality improvement opportunity.
+- [ ] Clean PR with passing checks.
+
+Use only controlled test data and dummy credentials.
+
+---
+
+# Future Enhancements
+
+Do not implement these until the core MVP is working.
+
+- [ ] GitHub App installation and multi-repository onboarding.
+- [ ] Redis and Celery background processing.
+- [ ] Advanced asynchronous review processing.
+- [ ] Intelligent regression test selection.
+- [ ] AI-generated test scenarios.
+- [ ] AI-generated Playwright tests.
+- [ ] Autonomous code review agent.
+- [ ] Advanced dependency analysis.
+- [ ] User authentication and authorization.
+- [ ] Production deployment.
+- [ ] Advanced Docker Compose setup.
+- [ ] Jira and Slack integrations.
+- [ ] Review accuracy and performance benchmarks.
+
+---
+
+# Development Decisions
+
+Record important architectural decisions here as they are made.
+
+# Blockers
+
+Record unresolved development issues here.
+
+# Progress Log
+
+- 2026-12-13 — Step 1.1 verified in VS Code PowerShell. Python 3.13.3, pip 25.0.1 for Python 3.13, Git 2.43.0 for Windows, VS Code 1.150.0 (x64) and the Microsoft Python extension were confirmed.
+- 2026-12-13 — Step 1.2 verified. Git reported ReviewPilot as the repository root, with the initial branch named `master`, no commits, and the project documents untracked.
+- 2026-12-13 — Step 1.3 verified. `backend/` exists, and the root `.gitignore` ignores local Python environments, Python and Pytest caches, and local environment files while allowing `.env.example` to be tracked.
+- 2026-12-13 — Step 1.4 verified. PowerShell resolved Python 3.13.3 and pip 25.0.1 from `backend/.venv`, and the user confirmed the same interpreter was selected in VS Code.
+- 2026-12-13 — Step 1.5 verified. FastAPI 0.168.0 and Uvicorn 0.56.0 are installed in `backend/.venv`, and `python -m pip check` reported no broken requirements.
+- 2026-12-13 — Step 1.6 verified. `backend/requirements.txt` pins both direct backend dependencies. An offline pip dry run accepted both pins in `backend/.venv`, and `pip check` passed.
+- 2026-12-13 — Step 1.7 verified. Importing `app` from `backend/main.py` using the backend virtual environment produced a `FastAPI` instance.
+- 2026-12-14 — Step 1.8 verified. FastAPI registered `GET /` and `GET /health`, and both handlers returned the expected dictionaries. HTTP verification through Uvicorn is scheduled for Step 1.9.

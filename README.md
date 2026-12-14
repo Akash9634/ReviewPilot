@@ -1,0 +1,257 @@
+# ReviewPilot
+
+### AI-Powered Pull Request Review and Automated Quality Assurance Platform
+
+**Project Status: Under Development**
+
+## Overview
+
+ReviewPilot is a developer productivity and software quality engineering platform designed to automate Pull Request reviews, security analysis and regression testing.
+
+The platform aims to integrate directly with GitHub repositories, automatically detect Pull Request events, analyse changed code, identify potential bugs and security vulnerabilities, suggest code improvements and consolidate automated test results.
+
+ReviewPilot combines AI-assisted code analysis with deterministic security scanning and actual automated test execution to improve software quality before code is merged.
+
+## Problem Statement
+
+Modern software development teams spend considerable effort on:
+
+- Manual code reviews.
+- Identifying security vulnerabilities.
+- Detecting accidentally exposed credentials.
+- Executing regression tests.
+- Reviewing failed automation tests.
+- Maintaining code quality.
+- Preventing problematic code from being merged.
+
+These activities often involve multiple independent tools.
+
+ReviewPilot aims to consolidate their findings into a unified Pull Request quality report.
+
+## Planned Features
+
+### GitHub Integration
+
+- Automatic Pull Request detection using webhooks.
+- GitHub REST API integration.
+- Changed file and code diff retrieval.
+- Automated review comments.
+- Commit-specific review tracking.
+
+### AI-Powered Code Review
+
+- Potential logical bug detection.
+- Regression risk identification.
+- Code improvement suggestions.
+- Performance recommendations.
+- Missing error handling detection.
+- Missing test scenario identification.
+
+### Security Analysis
+
+- Hardcoded credential detection.
+- Static security analysis.
+- Potential vulnerability detection.
+- Confidential information exposure detection.
+- Dependency vulnerability scanning.
+
+### Automated Testing
+
+- Playwright browser automation.
+- Pytest-based API automation.
+- Regression test execution through GitHub Actions.
+- Test execution reports.
+- Failure screenshots and browser traces.
+
+### Quality Gates
+
+- Consolidated code review and test results.
+- Configurable quality rules.
+- GitHub quality check integration.
+- Required check support before merging.
+
+### Review Dashboard
+
+- Pull Request review history.
+- Security and code quality findings.
+- Severity classification.
+- UI and API test execution results.
+- Review statistics.
+
+## Proposed Technology Stack
+
+| Component | Technology |
+|---|---|
+| Backend | Python, FastAPI |
+| Application server | Uvicorn |
+| Data validation | Pydantic |
+| HTTP client | HTTPX |
+| Frontend | React |
+| Database | PostgreSQL |
+| ORM | SQLAlchemy |
+| Database migrations | Alembic |
+| UI automation | Python Playwright |
+| Testing framework | Pytest |
+| AI integration | Gemini API or OpenAI API |
+| Security analysis | Semgrep |
+| Secret scanning | Gitleaks |
+| Dependency scanning | OSV-Scanner |
+| Code quality | Ruff |
+| Repository integration | GitHub REST API and Webhooks |
+| CI/CD | GitHub Actions |
+| Containerization | Docker |
+
+The technology stack may evolve during implementation.
+
+## Planned Architecture
+
+Developer creates or updates a Pull Request.
+
+GitHub sends a webhook event to ReviewPilot.
+
+The FastAPI backend validates the event and retrieves Pull Request information.
+
+The review pipeline performs:
+
+1. Secret detection and security scanning.
+2. Authorized AI-powered code analysis.
+3. Collection of configured automated test results.
+4. Finding classification and deduplication.
+5. Quality gate evaluation.
+
+The final review report is published on GitHub and stored for dashboard visualization.
+
+## Planned Project Structure
+
+- backend/ — FastAPI application and backend tests.
+- frontend/ — React dashboard.
+- automation/ — ReviewPilot UI and API automation tests.
+- docs/ — Architecture, setup and learning documentation.
+- .github/workflows/ — CI/CD workflows.
+- AGENTS.md — Development agent instructions.
+- PLAN.md — Development roadmap and progress.
+- README.md — Project documentation.
+
+Directories will be introduced incrementally during development.
+
+## Demo Application
+
+A separate repository named ReviewPilot-Demo-App will be used to demonstrate the platform's capabilities.
+
+The demo application will contain a minimal task management system with a user interface, backend APIs and regression test suites.
+
+Controlled Pull Requests will be used to demonstrate:
+
+- Potential code bugs.
+- Dummy exposed credentials.
+- Potential security vulnerabilities.
+- Broken UI functionality.
+- API failures.
+- Passing and failing quality checks.
+
+## Getting Started
+
+### Backend Python Environment
+
+Use PowerShell from the ReviewPilot repository root (`C:\Users\akash\Desktop\ReviewPilot` in the original workspace). The environment setup was verified with Python 3.13.3.
+
+```powershell
+python -m venv .\backend\.venv
+.\backend\.venv\Scripts\Activate.ps1
+(Get-Command python).Source
+python -m pip --version
+```
+
+Create the environment once and activate it in each new PowerShell session. The last two commands should show Python and pip paths inside `backend\.venv`.
+
+In VS Code, open the Command Palette with `Ctrl+Shift+P`, choose **Python: Select Interpreter**, and select `backend\.venv\Scripts\python.exe`.
+
+### Planned Prerequisites
+
+- Python
+- Git
+- GitHub account
+- Node.js and npm
+- Docker
+- PostgreSQL
+
+Not all prerequisites are required for the initial development stage.
+
+## Installation
+
+### Backend Dependencies
+
+From the ReviewPilot repository root in PowerShell, activate `backend/.venv` as shown above, then run:
+
+```powershell
+python -m pip install -r .\backend\requirements.txt
+python -m pip show fastapi uvicorn
+python -m pip check
+```
+
+The `-r` flag tells pip to read the pinned versions from `backend/requirements.txt`. The package locations should be inside `backend\.venv\Lib\site-packages`, and the final command should report `No broken requirements found.`
+
+### Other Components
+
+Frontend installation instructions: Pending implementation.
+
+Database configuration: Pending implementation.
+
+GitHub integration setup: Pending implementation.
+
+## Running the Application
+
+The backend application object, `app`, is defined in `backend/main.py`. To check that Python can load it, run this from the `backend` directory in PowerShell with the virtual environment active:
+
+```powershell
+python -B -c "from main import app; print(type(app).__name__)"
+```
+
+The expected output is `FastAPI`.
+
+| Endpoint | Response |
+| --- | --- |
+| `GET /` | `{"message": "ReviewPilot API"}` |
+| `GET /health` | `{"status": "ok"}` |
+
+Local server instructions will follow in Step 1.9.
+
+## Running Automated Tests
+
+Unit, integration, API and Playwright test execution instructions will be documented as test suites are developed.
+
+## Security Considerations
+
+- GitHub webhook signature verification.
+- Minimum required repository permissions.
+- Environment-based credential management.
+- Confidential information redaction.
+- Authorized external AI analysis.
+- Isolated execution of untrusted PR code.
+- Separation of AI suggestions from verified test failures.
+
+## Limitations
+
+- AI-generated review findings may contain false positives.
+- Static analysis cannot detect every security vulnerability.
+- Automated UI and API testing requires configured test suites and a runnable application environment.
+- Passing automated checks does not guarantee that software is completely bug-free or secure.
+
+## Development Roadmap
+
+See PLAN.md for the seven-day incremental development roadmap.
+
+## Future Enhancements
+
+- GitHub App installation.
+- Multi-repository support.
+- Intelligent regression test selection.
+- AI-generated test scenarios.
+- Autonomous code review agents.
+- Background job processing.
+- Advanced review analytics.
+- Jira and Slack integration.
+
+## Author
+
+Akash Kush

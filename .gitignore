@@ -1,0 +1,10 @@
+# Python environment and generated files
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Local environment settings
+.env
+.env.*
+!.env.example
+
