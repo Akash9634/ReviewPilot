@@ -201,24 +201,50 @@ GitHub integration setup: Pending implementation.
 
 ## Running the Application
 
-The backend application object, `app`, is defined in `backend/main.py`. To check that Python can load it, run this from the `backend` directory in PowerShell with the virtual environment active:
+In PowerShell, activate the backend virtual environment and run this from the `backend` directory:
 
 ```powershell
-python -B -c "from main import app; print(type(app).__name__)"
+python -m uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
-The expected output is `FastAPI`.
+`main:app` tells Uvicorn to load `app` from `backend/main.py`. Once the terminal reports `Application startup complete`, open [http://127.0.0.1:8000/](http://127.0.0.1:8000/) or [the health endpoint](http://127.0.0.1:8000/health).
 
 | Endpoint | Response |
 | --- | --- |
 | `GET /` | `{"message": "ReviewPilot API"}` |
 | `GET /health` | `{"status": "ok"}` |
+| `POST /reviews/validate` | Returns the validated request with HTTP `200`, or field-level validation errors with HTTP `422`. |
 
-Local server instructions will follow in Step 1.9.
+Press `Ctrl+C` in the server terminal to stop Uvicorn.
+
+### API Documentation
+
+While the server is running on port `8000`, open [Swagger UI](http://127.0.0.1:8000/docs) to browse and try the routes. Expand **GET /health**, select **Try it out**, then **Execute**. Expect HTTP `200` with `{"status":"ok"}`. The [OpenAPI schema](http://127.0.0.1:8000/openapi.json) contains the API description in JSON.
+
+To try request validation, execute **POST /reviews/validate** with `{"repository":"example/ReviewPilot-Demo-App","pull_request_number":42}`. Change `42` to `0` to see the validation error for `pull_request_number`.
 
 ## Running Automated Tests
 
-Unit, integration, API and Playwright test execution instructions will be documented as test suites are developed.
+### Backend Test Setup
+
+In PowerShell, activate `backend/.venv` and run these commands from the repository root:
+
+```powershell
+python -m pip install -r .\backend\requirements-dev.txt
+python -m pytest --version
+```
+
+The development requirements include the backend runtime packages, Pytest and `httpx2`. The version check should report `pytest 9.2.0`.
+
+### Run the Backend Tests
+
+In PowerShell with `backend/.venv` active, switch to the `backend` directory and run:
+
+```powershell
+python -m pytest -q
+```
+
+`-q` shows a short result summary. The Day 1 suite reports `5 passed`. The tests use FastAPI's `TestClient` to exercise the app in the test process without starting Uvicorn.
 
 ## Security Considerations
 

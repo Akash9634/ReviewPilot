@@ -12,7 +12,7 @@ Keep explanations practical and beginner-friendly.
 
 # Day 1 — Python and FastAPI
 
-Status: In progress.
+Status: Complete.
 
 ## Step 1.1 — Development Environment Verification
 
@@ -170,9 +170,104 @@ python -B -c "from main import read_root, health_check; print(read_root()); prin
 
 The handler calls return `{'message': 'ReviewPilot API'}` and `{'status': 'ok'}`. The verification also checked that each path had exactly one route registered for GET and appeared in FastAPI's generated API schema. Step 1.9 will verify the status codes and JSON over HTTP with Uvicorn.
 
+## Step 1.9 — Run the Application with Uvicorn
+
+From `C:\Users\akash\Desktop\ReviewPilot\backend` in PowerShell with the virtual environment active, run:
+
+```powershell
+python -m uvicorn main:app --host 127.0.0.1 --port 8000
+```
+
+`-m uvicorn` runs Uvicorn with the active Python interpreter. `main:app` identifies the module and the application object Uvicorn imports. `--host 127.0.0.1` binds the server to a loopback address, so it's reachable from the same computer. `--port 8000` selects the port. Uvicorn receives each HTTP request, passes it to FastAPI and sends the response back. This is similar to how embedded Tomcat serves a Spring Boot application. This step used the existing Uvicorn installation.
+
+### Verification and Troubleshooting
+
+Once startup completes, open `http://127.0.0.1:8000/` and `http://127.0.0.1:8000/health`. The verification ran a temporary Uvicorn instance on an available loopback port. Both routes returned HTTP 200 and their expected JSON. A request to `/missing` returned HTTP 404. The temporary process was stopped after the checks.
+
+For an interactive run, press `Ctrl+C` in the server terminal to stop Uvicorn. If Uvicorn cannot import `main`, check that PowerShell is in `backend`. If port `8000` is already in use, pass an available port with `--port` and use the same port in the browser URL. `README.md` contains the startup instructions, and `PLAN.md` records the milestone.
+
+## Step 1.10 — Explore Swagger UI
+
+FastAPI builds an OpenAPI schema from the registered routes and serves it at `/openapi.json`. The schema describes paths, HTTP methods, parameters and response shapes. Swagger UI at `/docs` reads that schema and sends an actual HTTP request when you select **Execute**. This is similar to using Swagger UI with `springdoc-openapi` in Spring Boot. The step used the existing FastAPI and Uvicorn installations.
+
+### Verification
+
+The automated HTTP checks confirmed that both `/docs` and `/openapi.json` returned HTTP 200 and that the schema listed `GET /` and `GET /health`. The user opened Swagger UI and executed `GET /health` from the browser.
+
+To repeat the exercise, start Uvicorn using the Step 1.9 command from `C:\Users\akash\Desktop\ReviewPilot\backend`. Open `http://127.0.0.1:8000/docs`, expand **GET /health**, select **Try it out**, then **Execute**. Expect HTTP `200` with `{"status":"ok"}`. If the browser cannot reach the page, check Uvicorn's startup log for the address and port. `README.md` links to both documentation endpoints.
+
+## Step 1.11 — Pydantic Models, Type Hints and Request Validation
+
+`backend/main.py` defines a `ReviewRequest` model for `POST /reviews/validate`. It inherits from Pydantic's `BaseModel`, similar to a Spring Boot request DTO with validation annotations. The `str` and `int` type hints describe the field types. `Field(min_length=1)` requires a nonempty repository string, and `Field(gt=0, strict=True)` requires a positive JSON integer. The repository string is checked for length only.
+
+FastAPI uses the `review: ReviewRequest` parameter to parse and validate JSON before calling the handler. On success, the handler returns the model and FastAPI responds with HTTP 200. On validation failure, FastAPI returns HTTP 422 and identifies the field in `detail[0].loc`. Application-specific errors can use `HTTPException` with a chosen status code, similar to Spring's `ResponseStatusException`.
+
+The model shares `main.py` with the route while the backend is small. Python permits multiple classes and functions in a module. `backend/requirements.txt` now pins Pydantic 2.14.4 as a direct dependency because our code imports it. That version was already installed through FastAPI.
+
+### Verification
+
+From `C:\Users\akash\Desktop\ReviewPilot\backend` in PowerShell with the virtual environment active, start Uvicorn using the Step 1.9 command and open `http://127.0.0.1:8000/docs`. Execute **POST /reviews/validate** with `{"repository":"example/ReviewPilot-Demo-App","pull_request_number":42}` and then with `0` in place of `42`. The user executed both cases. The automated check confirmed HTTP 200 for `42` and HTTP 422 for `0`, a quoted number, a missing number and an empty repository string. Both existing GET routes returned their expected responses.
+
+From the same directory, `python -m pip install --dry-run --no-index -r requirements.txt` confirmed the Pydantic pin was already satisfied, and `python -m pip check` reported no broken requirements. `README.md` documents the route and Swagger UI exercise.
+
+## Step 1.12 — Synchronous and Asynchronous Functions
+
+A regular `def` function runs when called. In the exercise, two calls to `time.sleep(1)` blocked the calling thread one after the other. Calling an `async def` function creates a coroutine that can be scheduled. `asyncio.run` starts the event loop. `asyncio.gather` schedules both coroutine calls and waits for their results. When each call reaches `await asyncio.sleep(1)`, it yields control while its timer is pending, so the two waits overlap. Java's `CompletableFuture.allOf` offers a similar way to wait for a group of operations.
+
+FastAPI runs our `def` route handlers in a worker thread pool. An `async def` route using a nonblocking HTTP client can yield while it waits for GitHub and let the event loop handle other work. Awaiting two operations one after another makes them sequential within that coroutine.
+
+### Verification
+
+We piped the standalone example into `python -B -` from `C:\Users\akash\Desktop\ReviewPilot\backend` in PowerShell. `-B` suppresses bytecode cache writes, and the final `-` tells Python to read the script from standard input. In the sequential run, A finished before B started, and the run took 2.00 seconds. With `asyncio.gather`, both started before either finished, and the run took 1.01 seconds. The user confirmed running the exercise. The exercise used the Python standard library and added no packages or application files.
+
+## Step 1.13 — Install Pytest and FastAPI TestClient Dependencies
+
+Pytest discovers and runs tests, filling a role similar to JUnit. FastAPI exposes Starlette's `TestClient`, which sends requests through the app in the same process, similar to Spring's `MockMvc`. The installed Starlette version uses `httpx2` for the test client. The user installed Pytest 9.2.0 and httpx2 2.18.1. `backend/requirements-dev.txt` pins both and includes the runtime dependencies via `-r requirements.txt`.
+
+### Commands and Verification
+
+Run these commands in PowerShell from `C:\Users\akash\Desktop\ReviewPilot\backend` with the backend virtual environment active.
+
+| Command | Observed result |
+| --- | --- |
+| `python -m pytest --version` | `pytest 9.2.0` |
+| `python -m pip install --dry-run --no-index -r requirements-dev.txt` | The runtime and testing pins were already satisfied. |
+| `python -m pip check` | `No broken requirements found.` |
+| `python -B -c "from fastapi.testclient import TestClient; from main import app; response = TestClient(app).get('/health'); print(response.status_code, response.json())"` | HTTP 200 and `{'status': 'ok'}` |
+
+The user received HTTP 200 from the same health check. If importing `TestClient` reports a missing `httpx2`, check that the terminal uses `backend/.venv` and install the development requirements using `README.md`. The first saved tests will be written in Step 1.14.
+
+## Step 1.14 — Write and Run the First Backend Tests
+
+`backend/tests/test_main.py` contains four tests. `GET /` and `GET /health` each assert the status and expected JSON. The review validation tests send a valid body and a body with a zero pull request number. The valid body returns HTTP 200 and is echoed back. The invalid body returns HTTP 422 with an error location of `["body", "pull_request_number"]`.
+
+Pytest discovers functions named `test_...`. Each test sends a request through TestClient and uses `assert` to compare the actual response with the expected value. The named argument `json=payload` sends a Python dictionary as a JSON request body. `response.json()` converts the JSON response back to Python values for comparison. The flow is similar to a Karate API test that sends a request and checks its status and body. This step used the existing test dependencies.
+
+### Verification
+
+From `C:\Users\akash\Desktop\ReviewPilot\backend` with the virtual environment active, run `python -m pytest -q` in PowerShell. The suite reported `4 passed`, and the user confirmed rerunning it. For manual verification, start Uvicorn as shown in Step 1.9 and repeat the requests from Swagger UI. If Pytest cannot import `main`, check that the terminal is in `backend` and use `python -m pytest` so the module is available from that directory.
+
+## Step 1.15 — Day 1 Knowledge Review
+
+The backend runs from the `backend/.venv` interpreter. Uvicorn imports `app` from `backend/main.py` and passes incoming HTTP requests to FastAPI. FastAPI uses the method and path to select a handler. For `POST /reviews/validate`, Pydantic checks the JSON against `ReviewRequest`. Valid input reaches the handler and returns HTTP 200 with the validated fields. Invalid input returns HTTP 422 before the handler runs. FastAPI generates `/openapi.json` from the routes and types. Swagger UI at `/docs` reads that description and sends requests from the browser.
+
+In automated tests, Pytest discovers the `test_...` functions in `backend/tests/test_main.py`. TestClient sends requests to the same application in the test process. From `C:\Users\akash\Desktop\ReviewPilot\backend`, with `backend/.venv` active, `python -m pytest -q` passed all four tests and `python -m pip check` found no broken requirements. `README.md` has the setup commands for running the server and the tests.
+
+The independent exercise added a fifth test that sends a review request with the repository omitted and expects HTTP 422 with an error location of `["body", "repository"]`. The user and assistant each ran the suite and confirmed `5 passed`.
+
+The Day 2 roadmap introduces GitHub webhooks and REST calls. The webhook is the incoming notification. A separate HTTP request retrieves PR details and changed files from GitHub.
+
 # Day 2 — GitHub Integration and Webhooks
 
-Status: Not started.
+Status: In progress.
+
+## Step 2.1 — GitHub REST API and Webhooks
+
+When a subscribed event occurs, GitHub sends a webhook `POST` to the configured URL. In ReviewPilot, a FastAPI route will receive the event, similar to a Spring `@PostMapping`. The delivery includes event data, such as the repository and pull request number when a pull request opens.
+
+ReviewPilot can then use an HTTP client, similar to Spring's `WebClient`, to send an outbound `GET` to GitHub's REST API and retrieve the changed files. The inbound `POST` is the webhook delivery. The outbound `GET` is a separate request that ReviewPilot initiates when it needs more data.
+
+The knowledge check used PR `#42`. GitHub sends the first request to ReviewPilot, and ReviewPilot sends the second request to GitHub. This step was a walkthrough of the planned flow and required no dependencies or live GitHub requests. See [GitHub webhooks](https://docs.github.com/en/webhooks/about-webhooks) and the [pull request files endpoint](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files).
 
 # Day 3 — AI-Powered Code Review
 

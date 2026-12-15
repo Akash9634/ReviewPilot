@@ -6,10 +6,10 @@ Build an AI-powered Pull Request Review, Security Analysis and Automated Quality
 
 ## Current Progress
 
-- Current day: Day 1
-- Current step: 1.9 — Run the application using Uvicorn
+- Current day: Day 2
+- Current step: 2.2 — Understand PR numbers, Git diffs, branches and commit SHAs
 - Project status: In progress
-- Last verified milestone: 1.8 — Implement root and health-check endpoints
+- Last verified milestone: 2.1 — Understand GitHub REST API and Webhooks
 
 Follow AGENTS.md throughout development.
 
@@ -35,13 +35,13 @@ Create a working Python backend from scratch and understand the development envi
 - [x] 1.6 Understand requirements.txt and dependency management.
 - [x] 1.7 Create the first FastAPI application.
 - [x] 1.8 Implement root and health-check endpoints.
-- [ ] 1.9 Run the application using Uvicorn.
-- [ ] 1.10 Explore Swagger documentation.
-- [ ] 1.11 Learn Pydantic models, type hints and request validation.
-- [ ] 1.12 Understand synchronous and asynchronous functions.
-- [ ] 1.13 Install and understand Pytest and TestClient dependencies.
-- [ ] 1.14 Write and execute the first backend tests.
-- [ ] 1.15 Update documentation and complete knowledge review.
+- [x] 1.9 Run the application using Uvicorn.
+- [x] 1.10 Explore Swagger documentation.
+- [x] 1.11 Learn Pydantic models, type hints and request validation.
+- [x] 1.12 Understand synchronous and asynchronous functions.
+- [x] 1.13 Install and understand Pytest and TestClient dependencies.
+- [x] 1.14 Write and execute the first backend tests.
+- [x] 1.15 Update documentation and complete knowledge review.
 
 ## Completion Criteria
 
@@ -60,7 +60,7 @@ Detect real Pull Request events and automatically interact with GitHub.
 
 ### Tasks
 
-- [ ] 2.1 Understand GitHub REST API and Webhooks.
+- [x] 2.1 Understand GitHub REST API and Webhooks.
 - [ ] 2.2 Understand PR numbers, Git diffs, branches and commit SHAs.
 - [ ] 2.3 Create a separate ReviewPilot-Demo-App repository.
 - [ ] 2.4 Create sample code files and a test Pull Request.
@@ -312,3 +312,11 @@ Record unresolved development issues here.
 - 2026-12-13 — Step 1.6 verified. `backend/requirements.txt` pins both direct backend dependencies. An offline pip dry run accepted both pins in `backend/.venv`, and `pip check` passed.
 - 2026-12-13 — Step 1.7 verified. Importing `app` from `backend/main.py` using the backend virtual environment produced a `FastAPI` instance.
 - 2026-12-14 — Step 1.8 verified. FastAPI registered `GET /` and `GET /health`, and both handlers returned the expected dictionaries. HTTP verification through Uvicorn is scheduled for Step 1.9.
+- 2026-12-15 — Step 1.9 completed. Uvicorn started successfully on a temporary loopback port. `GET /` and `GET /health` returned HTTP 200 with the expected JSON, and `GET /missing` returned HTTP 404.
+- 2026-12-15 — Step 1.10 verified. `/docs` served Swagger UI, `/openapi.json` listed both GET routes, and the user executed `GET /health` from Swagger UI.
+- 2026-12-15 — Step 1.11 verified. `POST /reviews/validate` returned HTTP 200 for valid input and HTTP 422 with field-level errors for invalid input. The user tried both cases. The two GET routes still returned HTTP 200.
+- 2026-12-16 — Step 1.12 complete. The standalone exercise took 2.00 seconds for two sequential waits and 1.01 seconds for concurrent waits. The user confirmed running the exercise.
+- 2026-12-16 — Step 1.13 verified. Pytest 9.2.0 and httpx2 2.18.1 are pinned in `backend/requirements-dev.txt`. TestClient returned HTTP 200 and `{"status":"ok"}` for `GET /health`, and the offline pip dry run and `pip check` passed.
+- 2026-12-16 — Step 1.14 verified. All four backend tests passed. They cover the root and health responses, acceptance of a valid review request, and the field error for a zero pull request number. The user also reran the suite.
+- 2026-12-16 — Day 1 complete. The user finished the knowledge review and added a missing-repository validation test. The backend suite passed all five tests.
+- 2026-12-16 — Step 2.1 complete. Reviewed GitHub's inbound webhook and ReviewPilot's separate outbound REST API request for pull request data.
