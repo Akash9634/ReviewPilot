@@ -7,9 +7,9 @@ Build an AI-powered Pull Request Review, Security Analysis and Automated Quality
 ## Current Progress
 
 - Current day: Day 2
-- Current step: 2.2 — Understand PR numbers, Git diffs, branches and commit SHAs
+- Current step: 2.9 — Fetch PR details and changed files
 - Project status: In progress
-- Last verified milestone: 2.1 — Understand GitHub REST API and Webhooks
+- Last verified milestone: 2.8 — Create a GitHub API client
 
 Follow AGENTS.md throughout development.
 
@@ -61,13 +61,13 @@ Detect real Pull Request events and automatically interact with GitHub.
 ### Tasks
 
 - [x] 2.1 Understand GitHub REST API and Webhooks.
-- [ ] 2.2 Understand PR numbers, Git diffs, branches and commit SHAs.
-- [ ] 2.3 Create a separate ReviewPilot-Demo-App repository.
-- [ ] 2.4 Create sample code files and a test Pull Request.
-- [ ] 2.5 Understand GitHub authentication and permissions.
-- [ ] 2.6 Configure environment variables and .env.example.
-- [ ] 2.7 Install and understand HTTPX.
-- [ ] 2.8 Create a GitHub API client.
+- [x] 2.2 Understand PR numbers, Git diffs, branches and commit SHAs.
+- [x] 2.3 Create a separate ReviewPilot-Demo-App repository.
+- [x] 2.4 Create sample code files and a test Pull Request.
+- [x] 2.5 Understand GitHub authentication and permissions.
+- [x] 2.6 Configure environment variables and .env.example.
+- [x] 2.7 Install and understand HTTPX.
+- [x] 2.8 Create a GitHub API client.
 - [ ] 2.9 Fetch PR details and changed files.
 - [ ] 2.10 Implement the GitHub webhook endpoint.
 - [ ] 2.11 Implement webhook signature verification.
@@ -320,3 +320,10 @@ Record unresolved development issues here.
 - 2026-12-16 — Step 1.14 verified. All four backend tests passed. They cover the root and health responses, acceptance of a valid review request, and the field error for a zero pull request number. The user also reran the suite.
 - 2026-12-16 — Day 1 complete. The user finished the knowledge review and added a missing-repository validation test. The backend suite passed all five tests.
 - 2026-12-16 — Step 2.1 complete. Reviewed GitHub's inbound webhook and ReviewPilot's separate outbound REST API request for pull request data.
+- 2026-12-16 — Step 2.2 complete. The user identified that tests must run again when a pull request points to a new head commit.
+- 2026-12-17 — Step 2.3 verified. The user's GitHub screenshot shows the public `ReviewPilot-Demo-App` repository with `README.md` on `main` at initial commit `343db42`.
+- 2026-12-17 — Step 2.4 verified. Demo PR #1 is open from `feature/sample-code` into `main` and adds `dice_roller.py`.
+- 2026-12-17 — Step 2.5 complete. Reviewed public PR reads and repository-level permissions for reading private PR data and posting comments.
+- 2026-12-17 — Step 2.6 verified. Python received dummy GitHub settings from PowerShell, and Git ignored `.env` while recognizing `.env.example` as eligible for tracking.
+- 2026-12-17 — Step 2.7 verified. HTTPX 0.29.0 imports in `backend/.venv`, its runtime pin is satisfied, and `pip check` passed.
+- 2026-12-18 — Step 2.8 verified locally and confirmed by the user. Three configuration cases passed for the GitHub client, and all five existing backend tests passed.

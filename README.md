@@ -136,7 +136,7 @@ Directories will be introduced incrementally during development.
 
 ## Demo Application
 
-A separate repository named ReviewPilot-Demo-App will be used to demonstrate the platform's capabilities.
+The separate public repository `ReviewPilot-Demo-App` hosts the sample code and pull requests used to demonstrate ReviewPilot. The first test pull request adds `dice_roller.py` from `feature/sample-code` into `main`. [Demo PR #1](https://github.com/Akash9634/ReviewPilot-Demo-App/pull/1)
 
 The demo application will contain a minimal task management system with a user interface, backend APIs and regression test suites.
 
@@ -185,11 +185,11 @@ From the ReviewPilot repository root in PowerShell, activate `backend/.venv` as 
 
 ```powershell
 python -m pip install -r .\backend\requirements.txt
-python -m pip show fastapi uvicorn
+python -m pip show fastapi uvicorn httpx
 python -m pip check
 ```
 
-The `-r` flag tells pip to read the pinned versions from `backend/requirements.txt`. The package locations should be inside `backend\.venv\Lib\site-packages`, and the final command should report `No broken requirements found.`
+The `-r` flag tells pip to read the pinned versions from `backend/requirements.txt`, including HTTPX for outbound GitHub API requests. The package locations should be inside `backend\.venv\Lib\site-packages`, and the final command should report `No broken requirements found.`
 
 ### Other Components
 
@@ -197,7 +197,13 @@ Frontend installation instructions: Pending implementation.
 
 Database configuration: Pending implementation.
 
-GitHub integration setup: Pending implementation.
+### GitHub Environment Variables
+
+The root `.env.example` documents settings for the GitHub integration. The outbound client in `backend/github_client.py` reads `GITHUB_TOKEN` from the process environment when it is created. With the variable unset or blank, the client omits the authorization header. `GITHUB_WEBHOOK_SECRET` is reserved for inbound webhook verification.
+
+Set real values in the PowerShell session that launches the backend when the integration needs them. Use `.env.example` as a reference for the variable names. Keep real credentials out of tracked files.
+
+The GitHub client module also provides async functions to fetch PR details and changed files by repository and PR number. See the [Step 2.9 verification instructions](docs/LEARNING.md#step-29--fetch-pr-details-and-changed-files).
 
 ## Running the Application
 

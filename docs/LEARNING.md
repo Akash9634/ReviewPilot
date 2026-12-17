@@ -269,6 +269,125 @@ ReviewPilot can then use an HTTP client, similar to Spring's `WebClient`, to sen
 
 The knowledge check used PR `#42`. GitHub sends the first request to ReviewPilot, and ReviewPilot sends the second request to GitHub. This step was a walkthrough of the planned flow and required no dependencies or live GitHub requests. See [GitHub webhooks](https://docs.github.com/en/webhooks/about-webhooks) and the [pull request files endpoint](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files).
 
+## Step 2.2 — PR Numbers, Git Diffs, Branches and Commit SHAs
+
+GitHub identifies a pull request by repository and PR number. The head branch contains the proposed changes, and the base branch is their merge target. The PR diff shows which lines changed. GitHub's Files changed view compares the head with the branches' common ancestor. See [GitHub's branch comparison guide](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/about-comparing-branches-in-pull-requests).
+
+The head SHA is the ID of the commit at the tip of the PR's head branch. In the exercise, PR `#42` moved from `a1b2c3d` to `e4f5a6b` after a push. The user identified that the tests had to run for the new commit. ReviewPilot will use the repository, PR number and head SHA to tell which code a review or test result applies to. The exercise required no commands or dependencies.
+
+## Step 2.3 — Create the Demo Repository
+
+The user created the public `ReviewPilot-Demo-App` repository through GitHub and initialized it with `README.md`. The screenshot shows one branch, `main`, and one commit, `343db42` (abbreviated SHA). This commit provides a starting point for the feature branch and pull request in Step 2.4. The demo repository will supply sample code changes for ReviewPilot to review. Repository creation required no terminal commands or new dependencies.
+
+## Step 2.4 — Create a Test Pull Request
+
+The user opened demo PR #1 with `feature/sample-code` as the head and `main` as the base. The head commit at verification was `12c4441` (abbreviated SHA). GitHub's pull request and changed-files API responses confirmed that the PR was open and added `dice_roller.py`. This PR gives ReviewPilot a concrete example for retrieving PR details and changed files during the GitHub integration. No new dependencies were needed. [Demo PR #1](https://github.com/Akash9634/ReviewPilot-Demo-App/pull/1)
+
+## Step 2.5 — GitHub Authentication and Permissions
+
+Authentication identifies the credential used for an API request. Authorization determines what the credential can do. GitHub allows requests for public PR files without a token, as verified with demo PR #1. Reading private PR files requires a credential with repository access and pull request read permission. Posting a comment on the demo PR requires an authenticated request with write permission. A fine-grained personal access token can be limited to the demo repository with **Pull requests → Read and write** for the planned integration. This walkthrough required no new dependencies. [List PR files](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files) · [Create a comment](https://docs.github.com/en/rest/issues/comments#create-an-issue-comment) · [GitHub token guide](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
+
+## Step 2.6 — Configure GitHub Environment Variables
+
+The root `.env.example` contains placeholders for `GITHUB_TOKEN`, which authenticates outbound requests to GitHub, and `GITHUB_WEBHOOK_SECRET`, which will be used to verify incoming webhook requests. PowerShell's `$env:` sets values for the current session and passes them to child processes. Python can read those values with `os.getenv()` from the standard library. The example file documents the names, and PowerShell supplies the values at runtime.
+
+From the repository root, the backend Python interpreter received both dummy values from PowerShell. `git check-ignore -v -- .env` matched the ignore rule, and `git status --short --untracked-files=all -- .env.example` listed the template as an untracked file that can be staged. The check used dummy values and required no new dependencies.
+
+## Step 2.7 — Install and Understand HTTPX
+
+HTTPX is the runtime client ReviewPilot will use for outbound HTTP requests. It fills a role similar to Spring's `WebClient`. Its `AsyncClient` lets the application await a GitHub response while Python's event loop handles other work. The existing `httpx2` dependency supports FastAPI's TestClient in backend tests.
+
+The user installed HTTPX with `python -m pip install httpx` from `C:\Users\akash\Desktop\ReviewPilot\backend` with the virtual environment active. The backend interpreter imported version `0.29.0`, and `python -m pip check` reported `No broken requirements found.` After `httpx==0.29.0` was added to `backend/requirements.txt`, `python -m pip install --dry-run --no-index -r requirements.txt` confirmed the pin was already satisfied. [HTTPX async support](https://www.python-httpx.org/async/)
+
+## Step 2.8 — Create a GitHub API Client
+
+`backend/github_client.py` defines `create_github_client()`, a function that constructs a configured HTTPX client. The return type hint `-> httpx.AsyncClient` describes what callers receive. The function reads `GITHUB_TOKEN` from the process environment each time it runs, strips surrounding whitespace, and adds an `Authorization` header only if there is a token. It also sets the GitHub API base URL, the JSON accept header, and a ten-second timeout. This centralizes outbound HTTP configuration in much the same way as a Spring `WebClient` factory. The existing HTTPX dependency and Python's standard library cover this step.
+
+Creating the client makes no request. In Step 2.9, the caller will submit a request with `await client.get(...)`. The `async with` block closes the client and releases its connection resources when the block ends, similar to Java's try-with-resources.
+
+### Verification
+
+From `C:\Users\akash\Desktop\ReviewPilot\backend` in PowerShell, pass the following script to the backend interpreter. The PowerShell here-string passes the Python code as text. Python's `-B` suppresses bytecode cache writes, and the final `-` reads the script from standard input. `patch.dict` temporarily substitutes the process environment inside each `with` block.
+
+```powershell
+@'
+import asyncio
+import os
+from unittest.mock import patch
+
+from github_client import create_github_client
+
+
+async def verify():
+    for environment, expected_authorization in (
+        ({}, None),
+        ({"GITHUB_TOKEN": "   "}, None),
+        ({"GITHUB_TOKEN": "  reviewpilot-test-token  "}, "Bearer reviewpilot-test-token"),
+    ):
+        with patch.dict(os.environ, environment, clear=True):
+            async with create_github_client() as client:
+                request = client.build_request("GET", "/repos/example/ReviewPilot-Demo-App")
+                assert str(request.url) == "https://api.github.com/repos/example/ReviewPilot-Demo-App"
+                assert request.headers["Accept"] == "application/vnd.github+json"
+                assert request.headers.get("Authorization") == expected_authorization
+                assert client.timeout.connect == 10.0
+            assert client.is_closed
+
+    print("GitHub client: 3 configuration checks passed.")
+
+
+asyncio.run(verify())
+'@ | .\.venv\Scripts\python.exe -B -
+```
+
+The script printed `GitHub client: 3 configuration checks passed.` A Pytest test can use these same assertions on the prepared request. `build_request` assembles the request locally, so the checks verify configuration and cleanup without a live GitHub response. From the same directory, `.\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider` reported `5 passed`. This runs the existing tests in quiet mode with the Pytest cache disabled.
+
+## Step 2.9 — Fetch PR Details and Changed Files
+
+`backend/github_client.py` adds two async functions. Both take an existing HTTPX client, the repository owner and name, and the PR number. `fetch_pull_request` calls `GET /repos/{owner}/{repo}/pulls/{number}` and returns the parsed JSON object as a Python dictionary. Its fields include the PR title, state, and head commit SHA. The `dict[str, Any]` type hint describes string keys with values of varying types. `response.raise_for_status()` raises an HTTPX exception before parsing the body when the response indicates an HTTP error. [Get a pull request](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request)
+
+`fetch_pull_request_files` calls the same PR path with `/files` appended. It requests up to 100 files per page and uses `list.extend()` to add each page's items to the result, similar to Java's `List.addAll()`. When GitHub's `Link` header indicates a next page, the function increments the page number and requests it from the same endpoint. GitHub caps this endpoint at 3,000 files per PR. [List pull request files](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files)
+
+One `async with` block lets callers reuse a single configured client across both requests and closes it when they finish. A later webhook handler can pass the owner, repository name, and PR number from the webhook payload. This step uses the existing HTTPX and Pytest dependencies.
+
+### Automated verification
+
+From `C:\Users\akash\Desktop\ReviewPilot\backend` in PowerShell, run `.\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider`. This calls Pytest with the virtual environment's interpreter, shows a short summary, and skips bytecode and Pytest cache writes. The suite reported `9 passed`.
+
+`backend/tests/test_github_client.py` uses HTTPX's `MockTransport` to route each request to a Python function that returns a sample response, similar to stubbing an HTTP dependency in a Spring service test. The tests cover PR details, a two-page file list, and HTTP 404 handling for both functions. `@pytest.mark.parametrize` runs the same error test once per fetch function.
+
+### Live verification
+
+From the same PowerShell directory, run the following against public demo PR #1. The here-string passes a script to Python through standard input. `os.environ.pop` removes any inherited GitHub token from this Python process for the public check.
+
+```powershell
+@'
+import asyncio
+import os
+
+from github_client import create_github_client, fetch_pull_request, fetch_pull_request_files
+
+
+async def main():
+    os.environ.pop("GITHUB_TOKEN", None)
+    async with create_github_client() as client:
+        details = await fetch_pull_request(client, "Akash9634", "ReviewPilot-Demo-App", 1)
+        files = await fetch_pull_request_files(client, "Akash9634", "ReviewPilot-Demo-App", 1)
+
+    assert details["number"] == 1
+    assert details["head"]["sha"]
+    filenames = [file["filename"] for file in files]
+    assert "dice_roller.py" in filenames
+    print(f"PR #{details['number']} ({details['state']}), head {details['head']['sha'][:7]}")
+    print(f"Changed files: {filenames}")
+
+
+asyncio.run(main())
+'@ | .\.venv\Scripts\python.exe -B -
+```
+
+The sandboxed run could not connect to GitHub. The same command succeeded with network access and printed `PR #1 (open), head 12c4441` and `Changed files: ['dice_roller.py']`. A later change to the PR can change the reported state, SHA, or file list.
+
 # Day 3 — AI-Powered Code Review
 
 Status: Not started.
