@@ -8,7 +8,7 @@ import httpx
 def create_github_client() -> httpx.AsyncClient:
     headers = {"Accept": "application/vnd.github+json"}
     token = os.getenv("GITHUB_TOKEN", "").strip()
-    if token:
+    if token and token != "replace_with_github_token":
         headers["Authorization"] = f"Bearer {token}"
 
     return httpx.AsyncClient(
@@ -46,3 +46,17 @@ async def fetch_pull_request_files(
             return files
 
         page += 1
+
+
+async def publish_pull_request_comment(
+    client: httpx.AsyncClient, owner: str, repo: str, pull_number: int, body: str
+) -> int:
+    path = f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/issues/{pull_number}/comments"
+    response = await client.post(path, json={"body": body})
+    response.raise_for_status()
+
+    comment = response.json()
+    if not isinstance(comment, dict) or type(comment.get("id")) is not int:
+        raise ValueError("GitHub did not return a comment ID")
+
+    return comment["id"]

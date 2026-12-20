@@ -3,7 +3,25 @@ import asyncio
 import httpx
 import pytest
 
-from github_client import fetch_pull_request, fetch_pull_request_files
+from github_client import create_github_client, fetch_pull_request, fetch_pull_request_files
+
+
+@pytest.mark.parametrize(
+    ("token", "expected_authorization"),
+    [
+        ("", None),
+        ("replace_with_github_token", None),
+        ("test-token", "Bearer test-token"),
+    ],
+)
+def test_create_github_client_uses_configured_token(monkeypatch, token, expected_authorization):
+    monkeypatch.setenv("GITHUB_TOKEN", token)
+
+    async def check():
+        async with create_github_client() as client:
+            assert client.headers.get("Authorization") == expected_authorization
+
+    asyncio.run(check())
 
 
 def test_fetch_pull_request_returns_details():

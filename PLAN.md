@@ -7,9 +7,9 @@ Build an AI-powered Pull Request Review, Security Analysis and Automated Quality
 ## Current Progress
 
 - Current day: Day 2
-- Current step: 2.14 — Handle opened, synchronize and reopened events
+- Current step: 2.17 — Update documentation and complete knowledge review
 - Project status: In progress
-- Last verified milestone: 2.13 — Configure the GitHub repository webhook
+- Last verified milestone: 2.16 — Test webhook and GitHub API integration
 
 Follow AGENTS.md throughout development.
 
@@ -73,9 +73,9 @@ Detect real Pull Request events and automatically interact with GitHub.
 - [x] 2.11 Implement webhook signature verification.
 - [x] 2.12 Configure a local development tunnel.
 - [x] 2.13 Configure the GitHub repository webhook.
-- [ ] 2.14 Handle opened, synchronize and reopened events.
-- [ ] 2.15 Automatically publish a PR comment.
-- [ ] 2.16 Test webhook and GitHub API integration.
+- [x] 2.14 Handle opened, synchronize and reopened events.
+- [x] 2.15 Automatically publish a PR comment.
+- [x] 2.16 Test webhook and GitHub API integration.
 - [ ] 2.17 Update documentation and complete knowledge review.
 
 ## Completion Criteria
@@ -332,3 +332,6 @@ Record unresolved development issues here.
 - 2026-12-20 — Step 2.11 verified with twenty passing backend tests, GitHub's HMAC test vector, and Uvicorn's placeholder environment loading check. The user confirmed starting the backend.
 - 2026-12-20 — Step 2.12 verified. The user forwarded port 8000 through VS Code and confirmed a successful GitHub delivery to the tunnel.
 - 2026-12-20 — Step 2.13 verified. The user pushed a commit to the existing demo PR and confirmed the signed pull request delivery returned the expected acknowledgment for the `synchronize` action and PR #1.
+- 2026-12-20 — Step 2.14 verified. After correcting the example GitHub token handling, all thirty tests passed, the running backend returned one changed file for demo PR #1, and the user confirmed successful GitHub redelivery.
+- 2026-12-21 — Step 2.15 verified. All thirty-two backend tests passed, and the user supplied a screenshot of the automatically published ReviewPilot comment on the demo PR with one changed file.
+- 2026-12-21 — Step 2.16 verified. The user confirmed the complete live integration flow worked, and the backend suite was rerun with thirty-two passing tests.

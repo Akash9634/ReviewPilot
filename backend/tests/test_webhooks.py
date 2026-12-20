@@ -25,11 +25,15 @@ def github_requests(monkeypatch):
 
     def handle_request(request: httpx.Request) -> httpx.Response:
         requests.append(request)
+        if request.method == "POST":
+            return httpx.Response(201, json={"id": 123})
+
         return httpx.Response(200, json=[{"filename": "dice_roller.py"}])
 
     def create_mock_client():
         return httpx.AsyncClient(
             base_url="https://api.github.com",
+            headers={"Authorization": "Bearer test-token"},
             transport=httpx.MockTransport(handle_request),
         )
 
@@ -75,11 +79,20 @@ def test_webhook_receives_pull_request_event(action, github_requests):
         "repository": "example/ReviewPilot-Demo-App",
         "pull_request_number": 1,
         "changed_file_count": 1,
+        "comment_status": "published",
+        "comment_id": 123,
     }
 
-    assert len(github_requests) == 1
+    assert len(github_requests) == 2
     assert github_requests[0].method == "GET"
     assert github_requests[0].url.path == "/repos/example/ReviewPilot-Demo-App/pulls/1/files"
+    comment_request = github_requests[1]
+    assert comment_request.method == "POST"
+    assert comment_request.url.path == "/repos/example/ReviewPilot-Demo-App/issues/1/comments"
+    assert comment_request.headers["Authorization"] == "Bearer test-token"
+    assert json.loads(comment_request.content) == {
+        "body": "## ReviewPilot\n\nPull request received successfully.\n\nChanged files detected: **1**."
+    }
 
 
 def test_webhook_ignores_closed_pull_request(github_requests):
@@ -119,6 +132,66 @@ def test_webhook_returns_bad_gateway_when_github_fails(monkeypatch):
 
     assert response.status_code == 502
     assert response.json() == {"detail": "Unable to fetch changed files from GitHub"}
+
+
+def test_webhook_reports_comment_failure(monkeypatch):
+    requests = []
+
+    def handle_request(request: httpx.Request) -> httpx.Response:
+        requests.append(request.method)
+        if request.method == "GET":
+            return httpx.Response(200, json=[{"filename": "dice_roller.py"}])
+        return httpx.Response(403, json={"message": "Access denied"})
+
+    def create_mock_client():
+        return httpx.AsyncClient(
+            base_url="https://api.github.com",
+            headers={"Authorization": "Bearer test-token"},
+            transport=httpx.MockTransport(handle_request),
+        )
+
+    monkeypatch.setattr(main, "create_github_client", create_mock_client)
+    response = post_webhook(
+        "pull_request",
+        {
+            "action": "opened",
+            "number": 1,
+            "repository": {"full_name": "example/ReviewPilot-Demo-App"},
+        },
+    )
+
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Unable to publish pull request comment"}
+    assert requests == ["GET", "POST"]
+
+
+def test_webhook_can_fetch_public_files_without_token(monkeypatch):
+    requests = []
+
+    def handle_request(request: httpx.Request) -> httpx.Response:
+        requests.append(request.method)
+        return httpx.Response(200, json=[{"filename": "dice_roller.py"}])
+
+    def create_mock_client():
+        return httpx.AsyncClient(
+            base_url="https://api.github.com",
+            transport=httpx.MockTransport(handle_request),
+        )
+
+    monkeypatch.setattr(main, "create_github_client", create_mock_client)
+    response = post_webhook(
+        "pull_request",
+        {
+            "action": "opened",
+            "number": 1,
+            "repository": {"full_name": "example/ReviewPilot-Demo-App"},
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["changed_file_count"] == 1
+    assert response.json()["comment_status"] == "skipped_no_token"
+    assert requests == ["GET"]
 
 
 @pytest.mark.parametrize("repository", ["invalid", "example/../other", "example/.."])

@@ -105,6 +105,8 @@ The technology stack may evolve during implementation.
 
 ## Planned Architecture
 
+The working Day 2 integration receives signed GitHub pull request events through a VS Code tunnel, fetches the changed files for supported actions, and publishes a short summary comment using the configured GitHub token. The backend tests cover this workflow with mocked GitHub responses.
+
 Developer creates or updates a Pull Request.
 
 GitHub sends a webhook event to ReviewPilot.
@@ -199,7 +201,7 @@ Database configuration: Pending implementation.
 
 ### GitHub Environment Variables
 
-The root `.env.example` documents settings for the GitHub integration. The outbound client in `backend/github_client.py` reads `GITHUB_TOKEN` from the process environment when it is created. With the variable unset or blank, the client omits the authorization header. `GITHUB_WEBHOOK_SECRET` is used to verify the signature of each incoming webhook.
+The root `.env.example` documents settings for the GitHub integration. The outbound client in `backend/github_client.py` reads `GITHUB_TOKEN` from the process environment when it is created. With the variable unset, blank, or set to the example placeholder, the client omits the authorization header for public reads. `GITHUB_WEBHOOK_SECRET` is used to verify the signature of each incoming webhook.
 
 Use `.env.example` as a reference for creating a local `.env` in the project root. Keep real credentials out of tracked files. Uvicorn can load the root file through its `--env-file` option using the installed `python-dotenv` dependency.
 
@@ -220,7 +222,7 @@ python -m uvicorn main:app --host 127.0.0.1 --port 8000
 | `GET /` | `{"message": "ReviewPilot API"}` |
 | `GET /health` | `{"status": "ok"}` |
 | `POST /reviews/validate` | Returns the validated request with HTTP `200`, or field-level validation errors with HTTP `422`. |
-| `POST /webhooks/github` | Verifies the signature and fetches changed files for opened, synchronized and reopened PRs. Returns their count, acknowledges pings, and ignores unrelated events. |
+| `POST /webhooks/github` | Verifies the signature, fetches changed files for supported PR actions, and publishes a summary comment when a GitHub token is configured. Acknowledges pings and ignores unrelated events. |
 
 Press `Ctrl+C` in the server terminal to stop Uvicorn.
 
@@ -242,7 +244,9 @@ The `--env-file ../.env` option loads the root configuration file. Follow the [S
 
 With the backend running, use VS Code's Ports view to forward port 8000, set the visibility to Public, and copy the forwarded HTTPS address. In the demo repository's **Settings → Webhooks**, configure the address followed by `/webhooks/github`, JSON content, the same webhook secret as the backend, and the pull request event subscription.
 
-Push a change to a branch with an open PR or redeliver an existing PR event and check **Recent Deliveries**. For supported actions, the endpoint returns a successful acknowledgment containing the PR number and `changed_file_count`. Keep VS Code and the backend running during the test.
+For publishing comments, configure a fine-grained personal access token restricted to the demo repository with **Pull requests → Read and write** permission. Add it as `GITHUB_TOKEN` in the root `.env` and restart Uvicorn so it loads the updated configuration.
+
+Push a change to a branch with an open PR or redeliver an existing PR event and check **Recent Deliveries**. For supported actions, the endpoint returns a successful acknowledgment containing the PR number, `changed_file_count`, and the status of comment publishing. With a valid token, the response includes `comment_status: "published"` and a `comment_id`. Check the PR conversation for the summary comment. Keep VS Code and the backend running during the test.
 
 ## Running Automated Tests
 
@@ -265,7 +269,7 @@ In PowerShell with `backend/.venv` active, switch to the `backend` directory and
 python -m pytest -q
 ```
 
-`-q` shows a short result summary. The Day 1 suite reports `5 passed`. The tests use FastAPI's `TestClient` to exercise the app in the test process without starting Uvicorn.
+`-q` shows a short result summary. The Day 2 suite reported `32 passed`. The tests use FastAPI's `TestClient` to exercise the app in the test process without starting Uvicorn, and HTTPX's `MockTransport` to simulate GitHub API responses.
 
 ## Security Considerations
 

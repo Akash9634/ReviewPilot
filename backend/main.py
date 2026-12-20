@@ -7,7 +7,11 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field, ValidationError
 
-from github_client import create_github_client, fetch_pull_request_files
+from github_client import (
+    create_github_client,
+    fetch_pull_request_files,
+    publish_pull_request_comment,
+)
 
 app = FastAPI()
 
@@ -101,13 +105,34 @@ async def receive_github_webhook(
     if repo in {".", ".."}:
         raise HTTPException(status_code=422, detail="Invalid pull request repository")
 
-    try:
-        async with create_github_client() as github_client:
+    async with create_github_client() as github_client:
+        try:
             changed_files = await fetch_pull_request_files(
                 github_client, owner, repo, event.number
             )
-    except (httpx.HTTPError, ValueError):
-        raise HTTPException(status_code=502, detail="Unable to fetch changed files from GitHub")
+        except (httpx.HTTPError, ValueError):
+            raise HTTPException(status_code=502, detail="Unable to fetch changed files from GitHub")
 
-    result["changed_file_count"] = len(changed_files)
+        result["changed_file_count"] = len(changed_files)
+
+        if "Authorization" not in github_client.headers:
+            result["comment_status"] = "skipped_no_token"
+            return result
+
+        comment_body = (
+            "## ReviewPilot\n\n"
+            "Pull request received successfully.\n\n"
+            f"Changed files detected: **{len(changed_files)}**."
+        )
+
+        try:
+            comment_id = await publish_pull_request_comment(
+                github_client, owner, repo, event.number, comment_body
+            )
+        except (httpx.HTTPError, ValueError):
+            raise HTTPException(status_code=502, detail="Unable to publish pull request comment")
+
+        result["comment_status"] = "published"
+        result["comment_id"] = comment_id
+
     return result

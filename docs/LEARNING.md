@@ -514,6 +514,57 @@ Run the backend with the root environment file and keep the VS Code tunnel activ
 
 The small demo currently awaits the outbound request before returning its acknowledgment. Larger reviews will need to account for GitHub's ten-second delivery response limit, and the file list can change if the PR head changes during processing. [Webhook best practices](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks)
 
+### Troubleshooting HTTP 502
+
+The user received HTTP 502 on a real GitHub delivery. A health check confirmed that the local server was reachable, and a signed local webhook returned ReviewPilot's GitHub API failure response. The root `.env` still contained the example token placeholder, which caused the HTTPX client to send an invalid authorization header. The factory now treats the documented placeholder as an unset token, enabling public PR reads. An actual token with appropriate permissions will be needed when publishing comments.
+
+Three client configuration tests were added for blank, placeholder, and configured tokens. The updated suite reported `30 passed`. A signed request to the user's running local backend then returned HTTP 200 and `changed_file_count` of `1`. The user subsequently confirmed that redelivery from GitHub succeeded through the tunnel.
+
+## Step 2.15 — Automatically Publish a PR Comment
+
+The user generated a fine-grained GitHub personal access token and stored it in the root `.env`. The intended permissions are limited to the demo repository with pull request read and write access. A configuration check confirmed that the token was present and different from the placeholder without displaying it.
+
+`backend/github_client.py` adds `publish_pull_request_comment()`. The function uses the existing authenticated HTTPX client to send `POST /repos/{owner}/{repo}/issues/{number}/comments` with a JSON object containing the comment body. GitHub uses the issue comment API for the PR conversation. On a successful response, the function extracts the comment ID, which identifies the created comment. [GitHub create comment API](https://docs.github.com/en/rest/issues/comments#create-an-issue-comment)
+
+In `backend/main.py`, after fetching changed files, the webhook handler constructs a short Markdown summary of the file count and awaits the new function. The endpoint returns `comment_status` and `comment_id`. A failure to publish produces HTTP 502. With no configured token, public PR reads still work and the response reports `comment_status: "skipped_no_token"`. The message reports the receipt of the PR and its changed-file count. No new dependencies were required.
+
+### Automated verification
+
+From `C:\Users\akash\Desktop\ReviewPilot\backend` in PowerShell, run `.\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider`. The suite reported `32 passed`. The webhook tests assert that each supported action makes an authenticated comment POST after the changed-files GET, with the expected repository, PR number, and summary body. They also cover a comment API failure and a public read with no token. HTTPX's mock transport supplies a dummy credential and a sample HTTP 201 response.
+
+### Manual verification
+
+Stop the previous Uvicorn process with `Ctrl+C` and restart from the backend directory so the updated root `.env` is loaded.
+
+```powershell
+python -m uvicorn main:app --host 127.0.0.1 --port 8000 --env-file ../.env
+```
+
+Keep the VS Code port forward active. Redeliver a previous pull request event once from GitHub's **Recent Deliveries**. The successful response should contain `comment_status: "published"` and a numeric `comment_id`. Open the demo PR conversation to verify the new ReviewPilot summary appears. A repeated delivery can create another comment until duplicate processing is implemented.
+
+The user supplied a screenshot of the automatically published ReviewPilot comment on demo PR #1. It contained the acknowledgment and a changed-file count of one. GitHub attributed the comment to the user's account because the request authenticated with their personal access token.
+
+## Step 2.16 — Test Webhook and GitHub API Integration
+
+The user confirmed the complete live integration, from a PR change in the demo repository through the VS Code tunnel to the signed FastAPI webhook, the changed-files GET request, and the authenticated comment POST on the same PR. The published comment was visible in the PR conversation.
+
+The backend tests were rerun from `C:\Users\akash\Desktop\ReviewPilot\backend` in PowerShell with `.\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider`. All 32 tests passed. They cover validation and signature failures, ignored events, paginated file retrieval, supported PR actions, token configuration, comment creation and errors from GitHub. External calls in the automated tests use dummy credentials and mocked responses. This milestone required no dependencies or application changes.
+
+## Step 2.17 — Day 2 Knowledge Review
+
+### Application flow
+
+1. A developer opens, updates or reopens a PR in the demo repository.
+2. GitHub sends a signed HTTP POST to the configured public VS Code tunnel, which forwards it to FastAPI's `/webhooks/github` endpoint.
+3. The endpoint verifies the HMAC-SHA256 signature against the original request body using `GITHUB_WEBHOOK_SECRET`, parses JSON, checks the event and validates the PR information.
+4. For a supported action, the handler extracts the repository owner, repository name and PR number and calls `fetch_pull_request_files()` using HTTPX. It collects paginated results.
+5. The handler generates a count-based Markdown summary and calls `publish_pull_request_comment()` using the configured `GITHUB_TOKEN`. GitHub creates the comment and supplies its ID.
+6. ReviewPilot returns the PR information, changed-file count and comment status to GitHub.
+
+The main FastAPI handler and Pydantic models live in `backend/main.py`. The outbound API functions live in `backend/github_client.py`. The root `.env.example` documents configuration, and Uvicorn loads the local root `.env` through the `python-dotenv` dependency. The backend tests live under `backend/tests/`, with 32 passing tests and a successful real integration confirmed.
+
+Day 3 will use the changed-file patches already retrieved by the client as the input for authorized, sanitized AI review. The existing comment publishing function provides a way to return a review summary. The user knowledge review and independent coding exercise remain pending.
+
 # Day 3 — AI-Powered Code Review
 
 Status: Not started.
