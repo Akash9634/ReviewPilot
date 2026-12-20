@@ -199,9 +199,9 @@ Database configuration: Pending implementation.
 
 ### GitHub Environment Variables
 
-The root `.env.example` documents settings for the GitHub integration. The outbound client in `backend/github_client.py` reads `GITHUB_TOKEN` from the process environment when it is created. With the variable unset or blank, the client omits the authorization header. `GITHUB_WEBHOOK_SECRET` is reserved for inbound webhook verification.
+The root `.env.example` documents settings for the GitHub integration. The outbound client in `backend/github_client.py` reads `GITHUB_TOKEN` from the process environment when it is created. With the variable unset or blank, the client omits the authorization header. `GITHUB_WEBHOOK_SECRET` is used to verify the signature of each incoming webhook.
 
-Set real values in the PowerShell session that launches the backend when the integration needs them. Use `.env.example` as a reference for the variable names. Keep real credentials out of tracked files.
+Use `.env.example` as a reference for creating a local `.env` in the project root. Keep real credentials out of tracked files. Uvicorn can load the root file through its `--env-file` option using the installed `python-dotenv` dependency.
 
 The GitHub client module also provides async functions to fetch PR details and changed files by repository and PR number. See the [Step 2.9 verification instructions](docs/LEARNING.md#step-29--fetch-pr-details-and-changed-files).
 
@@ -220,6 +220,7 @@ python -m uvicorn main:app --host 127.0.0.1 --port 8000
 | `GET /` | `{"message": "ReviewPilot API"}` |
 | `GET /health` | `{"status": "ok"}` |
 | `POST /reviews/validate` | Returns the validated request with HTTP `200`, or field-level validation errors with HTTP `422`. |
+| `POST /webhooks/github` | Verifies the signature and fetches changed files for opened, synchronized and reopened PRs. Returns their count, acknowledges pings, and ignores unrelated events. |
 
 Press `Ctrl+C` in the server terminal to stop Uvicorn.
 
@@ -228,6 +229,20 @@ Press `Ctrl+C` in the server terminal to stop Uvicorn.
 While the server is running on port `8000`, open [Swagger UI](http://127.0.0.1:8000/docs) to browse and try the routes. Expand **GET /health**, select **Try it out**, then **Execute**. Expect HTTP `200` with `{"status":"ok"}`. The [OpenAPI schema](http://127.0.0.1:8000/openapi.json) contains the API description in JSON.
 
 To try request validation, execute **POST /reviews/validate** with `{"repository":"example/ReviewPilot-Demo-App","pull_request_number":42}`. Change `42` to `0` to see the validation error for `pull_request_number`.
+
+To run the backend for webhook testing, use the following command from the `backend` directory with the virtual environment active.
+
+```powershell
+python -m uvicorn main:app --host 127.0.0.1 --port 8000 --env-file ../.env
+```
+
+The `--env-file ../.env` option loads the root configuration file. Follow the [Step 2.11 manual verification](docs/LEARNING.md#step-211--implement-webhook-signature-verification) to send a signed local request.
+
+### GitHub Webhook Setup
+
+With the backend running, use VS Code's Ports view to forward port 8000, set the visibility to Public, and copy the forwarded HTTPS address. In the demo repository's **Settings → Webhooks**, configure the address followed by `/webhooks/github`, JSON content, the same webhook secret as the backend, and the pull request event subscription.
+
+Push a change to a branch with an open PR or redeliver an existing PR event and check **Recent Deliveries**. For supported actions, the endpoint returns a successful acknowledgment containing the PR number and `changed_file_count`. Keep VS Code and the backend running during the test.
 
 ## Running Automated Tests
 

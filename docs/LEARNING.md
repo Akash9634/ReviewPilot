@@ -388,6 +388,132 @@ asyncio.run(main())
 
 The sandboxed run could not connect to GitHub. The same command succeeded with network access and printed `PR #1 (open), head 12c4441` and `Changed files: ['dice_roller.py']`. A later change to the PR can change the reported state, SHA, or file list.
 
+## Step 2.10 — Implement the GitHub Webhook Endpoint
+
+`backend/main.py` adds `POST /webhooks/github`. FastAPI reads the JSON request body into the `payload` dictionary and gets the event type from the `X-GitHub-Event` header using `Header(alias=...)`. This is similar to Spring's `@RequestBody` and `@RequestHeader`. A ping receives an acknowledgment, unrelated events receive an ignored response, and pull request events are validated with `PullRequestWebhook.model_validate(payload)`.
+
+The nested `WebhookRepository` Pydantic model describes the repository object inside the payload. Pydantic turns its fields into Python attributes, so `event.repository.full_name` retrieves the repository name. The model also requires a nonempty action and a positive integer PR number. A `ValidationError` produces a controlled HTTP 422 response. Valid PR events return the event, action, repository and PR number.
+
+This step establishes the local receiving route using existing FastAPI, Pydantic and Pytest dependencies. Step 2.11 adds signature verification before we expose the endpoint through a tunnel. Step 2.14 will process the relevant PR actions and reuse the webhook payload to fetch changed files directly with the existing GitHub client.
+
+### Manual verification
+
+From `C:\Users\akash\Desktop\ReviewPilot\backend` in PowerShell with the virtual environment active, start the server with `python -m uvicorn main:app --host 127.0.0.1 --port 8000`. Open `http://localhost:8000/docs`, expand **POST /webhooks/github**, and choose **Try it out**. Enter `pull_request` in the `X-GitHub-Event` field and use this example body.
+
+```json
+{
+  "action": "opened",
+  "number": 1,
+  "repository": {
+    "full_name": "Akash9634/ReviewPilot-Demo-App"
+  }
+}
+```
+
+Click **Execute**. Expect HTTP 200 and the following response.
+
+```json
+{
+  "status": "received",
+  "event": "pull_request",
+  "action": "opened",
+  "repository": "Akash9634/ReviewPilot-Demo-App",
+  "pull_request_number": 1
+}
+```
+
+Change the PR number to zero and expect HTTP 422. To simulate GitHub's initial ping, set the header to `ping` and use an empty JSON object. Expect HTTP 200 with `{"status":"received","event":"ping"}`.
+
+### Automated verification
+
+From the same backend directory, `.\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider` reported `14 passed`. The five tests in `backend/tests/test_webhooks.py` use FastAPI's existing TestClient to simulate a PR event, a ping, an unrelated event, a missing event header and an invalid PR number. The generated OpenAPI schema was also checked for the required header and JSON request body. The manual Swagger exercise is available for the user to repeat.
+
+## Step 2.11 — Implement Webhook Signature Verification
+
+`verify_github_signature` in `backend/main.py` reads the secret from the process environment. It converts the secret to bytes with `.encode("utf-8")` and uses the standard library's `hmac.new` with `hashlib.sha256` to calculate a signature over the exact incoming body bytes. `.hexdigest()` converts the result to hexadecimal text. The equivalent Java API is `javax.crypto.Mac` configured with `HmacSHA256`.
+
+GitHub sends the calculated signature in `X-Hub-Signature-256`. The endpoint uses `hmac.compare_digest` to compare the signatures securely. FastAPI's `Request` object allows `await request.body()` to read the original bytes before the JSON is parsed. An invalid or missing signature produces HTTP 403, and a missing configured secret produces HTTP 503. After verification, the endpoint parses the JSON and continues the event handling introduced in Step 2.10. [GitHub signature verification](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries)
+
+The user installed `python-dotenv` using `python -m pip install python-dotenv` from the backend directory with the virtual environment active. Version 1.2.4 is now pinned in `backend/requirements.txt`. Uvicorn uses it to load the root `.env` into the process environment. Signature verification itself uses only the Python standard library.
+
+### Manual verification
+
+From `C:\Users\akash\Desktop\ReviewPilot\backend` in PowerShell with the virtual environment active, start Uvicorn using the root environment file.
+
+```powershell
+python -m uvicorn main:app --host 127.0.0.1 --port 8000 --env-file ../.env
+```
+
+The `--env-file` flag loads the configuration file in the parent directory. In a second PowerShell terminal from the backend directory, run the following script to simulate GitHub. It calculates the signature for a sample JSON body and sends the same bytes. It displays only the status and acknowledgment.
+
+```powershell
+@'
+import hashlib
+import hmac
+import os
+
+import httpx
+from dotenv import load_dotenv
+
+load_dotenv("../.env")
+secret = os.environ["GITHUB_WEBHOOK_SECRET"]
+body = b'{"action":"opened","number":1,"repository":{"full_name":"Akash9634/ReviewPilot-Demo-App"}}'
+signature = "sha256=" + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+response = httpx.post(
+    "http://127.0.0.1:8000/webhooks/github",
+    content=body,
+    headers={
+        "Content-Type": "application/json",
+        "X-GitHub-Event": "pull_request",
+        "X-Hub-Signature-256": signature,
+    },
+)
+print(response.status_code, response.json())
+'@ | .\.venv\Scripts\python.exe -B -
+```
+
+Expect HTTP 200 and the PR acknowledgment. Change the signature header to `"sha256=invalid"` and expect HTTP 403. This signed request exercise supersedes the unsigned Swagger example from Step 2.10.
+
+### Automated verification
+
+The command `.\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider` from the backend directory reported `20 passed`. The updated `backend/tests/test_webhooks.py` covers valid signed events, Unicode body content, missing and bad signatures, a changed body, missing server configuration, invalid signed JSON, and GitHub's published HMAC test vector. The tests use dummy secrets supplied through Pytest's `monkeypatch` fixture.
+
+`.\.venv\Scripts\python.exe -m pip check` reported `No broken requirements found.` A separate Uvicorn configuration check loaded the placeholder settings from `../.env.example` successfully. The real GitHub delivery will be verified when we configure and test the tunnel and repository webhook.
+
+## Step 2.12 — Configure a Local Development Tunnel
+
+The user used VS Code's built-in Ports view to forward the local FastAPI service on port 8000. The tunnel supplies a public HTTPS address for GitHub, forwarding incoming traffic to the local server. In the Ports view, select **Forward a Port**, enter `8000`, then set its visibility to **Public** so GitHub can reach it. The tunnel and server must be running when deliveries arrive. This uses VS Code's existing functionality and requires no additional dependency. [VS Code port forwarding](https://code.visualstudio.com/docs/debugtest/port-forwarding)
+
+The user's GitHub webhook screenshot showed a successful delivery to the VS Code dev tunnel. The next step confirmed the response from ReviewPilot itself.
+
+## Step 2.13 — Configure the GitHub Repository Webhook
+
+The user configured the webhook in `ReviewPilot-Demo-App` under **Settings → Webhooks**. The payload URL is the public forwarded address with `/webhooks/github` appended. The configuration uses JSON content, the shared webhook secret, and the pull request event subscription.
+
+The user pushed a commit to the existing PR branch. GitHub generated a `pull_request` delivery with the `synchronize` action. The user confirmed the successful delivery and the expected ReviewPilot response identifying demo PR #1. Because signature verification executes before the acknowledgment, this confirms that GitHub reached the local backend and the signature check succeeded for the received event.
+
+A PR retains its number when its head branch receives additional commits. Its head commit SHA changes to identify the updated code. Future webhook processing will use the payload to retrieve the changed files and associate the review with the appropriate PR and head SHA. [GitHub webhook event documentation](https://docs.github.com/en/webhooks/webhook-events-and-payloads#pull_request)
+
+## Step 2.14 — Handle Opened, Synchronize and Reopened Events
+
+`backend/main.py` checks the validated PR action against a Python set containing `opened`, `synchronize`, and `reopened`. A set provides a membership check using `in`, similar to Java's `Set.contains()`. Other PR actions return an ignored acknowledgment.
+
+For a supported PR action, `full_name.split("/", 1)` divides the validated repository name into the owner and repository. The existing `create_github_client()` supplies the HTTPX client, and `await fetch_pull_request_files(...)` retrieves the file list directly using the PR number from the signed payload. The client is closed using `async with`. The endpoint adds `changed_file_count` to its response. A GitHub API or connection failure returns HTTP 502.
+
+This connects incoming webhook deliveries with the outbound GitHub integration without requiring a separate PR details request. The original details function remains available for manual requests and future commit verification. No dependencies were added.
+
+### Verification
+
+From `C:\Users\akash\Desktop\ReviewPilot\backend` in PowerShell, run `.\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider`. The suite reported `27 passed`. Tests use `httpx.MockTransport` to exercise all three supported actions, verify that they request the expected changed-files URL, and check ignored actions, invalid repositories, and API errors. The signature and existing endpoint tests also passed.
+
+A separate TestClient request with a dummy webhook signature used the real public GitHub API for demo PR #1. The sandboxed attempt returned HTTP 502. The same check with network access returned HTTP 200, action `synchronize`, PR number `1`, and `changed_file_count` of `1`. The test used the public endpoint without an authentication token.
+
+### Manual GitHub verification
+
+Run the backend with the root environment file and keep the VS Code tunnel active. In the demo repository webhook settings, open **Recent Deliveries**, select the previous `synchronize` delivery, and choose **Redeliver**. Inspect the response for HTTP 200 and `changed_file_count`. The count reflects the changed files that GitHub currently returns for the PR. [Redeliver webhooks](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/redelivering-webhooks)
+
+The small demo currently awaits the outbound request before returning its acknowledgment. Larger reviews will need to account for GitHub's ten-second delivery response limit, and the file list can change if the PR head changes during processing. [Webhook best practices](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks)
+
 # Day 3 — AI-Powered Code Review
 
 Status: Not started.

@@ -1,5 +1,13 @@
-from fastapi import FastAPI
-from pydantic import BaseModel, Field
+import hashlib
+import hmac
+import json
+import os
+
+import httpx
+from fastapi import FastAPI, Header, HTTPException, Request
+from pydantic import BaseModel, Field, ValidationError
+
+from github_client import create_github_client, fetch_pull_request_files
 
 app = FastAPI()
 
@@ -7,6 +15,16 @@ app = FastAPI()
 class ReviewRequest(BaseModel):
     repository: str = Field(min_length=1)
     pull_request_number: int = Field(gt=0, strict=True)
+
+
+class WebhookRepository(BaseModel):
+    full_name: str = Field(pattern=r"^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$")
+
+
+class PullRequestWebhook(BaseModel):
+    action: str = Field(min_length=1)
+    number: int = Field(gt=0, strict=True)
+    repository: WebhookRepository
 
 
 @app.get("/")
@@ -22,3 +40,74 @@ def health_check() -> dict[str, str]:
 @app.post("/reviews/validate")
 def validate_review_request(review: ReviewRequest) -> ReviewRequest:
     return review
+
+
+def verify_github_signature(body: bytes, signature: str | None) -> None:
+    secret = os.getenv("GITHUB_WEBHOOK_SECRET")
+    if not secret:
+        raise HTTPException(status_code=503, detail="Webhook secret is not configured")
+
+    if not signature:
+        raise HTTPException(status_code=403, detail="Missing webhook signature")
+
+    digest = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    expected_signature = f"sha256={digest}"
+
+    if not hmac.compare_digest(expected_signature.encode("ascii"), signature.encode("utf-8")):
+        raise HTTPException(status_code=403, detail="Invalid webhook signature")
+
+
+@app.post("/webhooks/github")
+async def receive_github_webhook(
+    request: Request,
+    github_event: str = Header(alias="X-GitHub-Event", min_length=1),
+    signature: str | None = Header(default=None, alias="X-Hub-Signature-256"),
+) -> dict[str, str | int]:
+    body = await request.body()
+    verify_github_signature(body, signature)
+
+    try:
+        payload = json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise HTTPException(status_code=422, detail="Invalid JSON payload")
+
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="Invalid JSON payload")
+
+    if github_event == "ping":
+        return {"status": "received", "event": github_event}
+
+    if github_event != "pull_request":
+        return {"status": "ignored", "event": github_event}
+
+    try:
+        event = PullRequestWebhook.model_validate(payload)
+    except ValidationError:
+        raise HTTPException(status_code=422, detail="Invalid pull request payload")
+
+    result: dict[str, str | int] = {
+        "status": "received",
+        "event": github_event,
+        "action": event.action,
+        "repository": event.repository.full_name,
+        "pull_request_number": event.number,
+    }
+
+    if event.action not in {"opened", "synchronize", "reopened"}:
+        result["status"] = "ignored"
+        return result
+
+    owner, repo = event.repository.full_name.split("/", 1)
+    if repo in {".", ".."}:
+        raise HTTPException(status_code=422, detail="Invalid pull request repository")
+
+    try:
+        async with create_github_client() as github_client:
+            changed_files = await fetch_pull_request_files(
+                github_client, owner, repo, event.number
+            )
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(status_code=502, detail="Unable to fetch changed files from GitHub")
+
+    result["changed_file_count"] = len(changed_files)
+    return result

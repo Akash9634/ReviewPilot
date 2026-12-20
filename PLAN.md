@@ -7,9 +7,9 @@ Build an AI-powered Pull Request Review, Security Analysis and Automated Quality
 ## Current Progress
 
 - Current day: Day 2
-- Current step: 2.9 — Fetch PR details and changed files
+- Current step: 2.14 — Handle opened, synchronize and reopened events
 - Project status: In progress
-- Last verified milestone: 2.8 — Create a GitHub API client
+- Last verified milestone: 2.13 — Configure the GitHub repository webhook
 
 Follow AGENTS.md throughout development.
 
@@ -68,11 +68,11 @@ Detect real Pull Request events and automatically interact with GitHub.
 - [x] 2.6 Configure environment variables and .env.example.
 - [x] 2.7 Install and understand HTTPX.
 - [x] 2.8 Create a GitHub API client.
-- [ ] 2.9 Fetch PR details and changed files.
-- [ ] 2.10 Implement the GitHub webhook endpoint.
-- [ ] 2.11 Implement webhook signature verification.
-- [ ] 2.12 Configure a local development tunnel.
-- [ ] 2.13 Configure the GitHub repository webhook.
+- [x] 2.9 Fetch PR details and changed files.
+- [x] 2.10 Implement the GitHub webhook endpoint.
+- [x] 2.11 Implement webhook signature verification.
+- [x] 2.12 Configure a local development tunnel.
+- [x] 2.13 Configure the GitHub repository webhook.
 - [ ] 2.14 Handle opened, synchronize and reopened events.
 - [ ] 2.15 Automatically publish a PR comment.
 - [ ] 2.16 Test webhook and GitHub API integration.
@@ -327,3 +327,8 @@ Record unresolved development issues here.
 - 2026-12-17 — Step 2.6 verified. Python received dummy GitHub settings from PowerShell, and Git ignored `.env` while recognizing `.env.example` as eligible for tracking.
 - 2026-12-17 — Step 2.7 verified. HTTPX 0.29.0 imports in `backend/.venv`, its runtime pin is satisfied, and `pip check` passed.
 - 2026-12-18 — Step 2.8 verified locally and confirmed by the user. Three configuration cases passed for the GitHub client, and all five existing backend tests passed.
+- 2026-12-20 — Step 2.9 confirmed by the user. All nine backend tests passed, and a live GitHub request retrieved public demo PR #1 and its changed file, `dice_roller.py`.
+- 2026-12-20 — Step 2.10 verified with fourteen passing backend tests and the generated webhook OpenAPI schema. The user confirmed proceeding to the next step.
+- 2026-12-20 — Step 2.11 verified with twenty passing backend tests, GitHub's HMAC test vector, and Uvicorn's placeholder environment loading check. The user confirmed starting the backend.
+- 2026-12-20 — Step 2.12 verified. The user forwarded port 8000 through VS Code and confirmed a successful GitHub delivery to the tunnel.
+- 2026-12-20 — Step 2.13 verified. The user pushed a commit to the existing demo PR and confirmed the signed pull request delivery returned the expected acknowledgment for the `synchronize` action and PR #1.
