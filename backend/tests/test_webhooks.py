@@ -1,22 +1,29 @@
 import hashlib
 import hmac
 import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 import main
+import pr_review
+import ai_review
 from main import app, verify_github_signature
+from review_models import ReviewResult
 
 
 client = TestClient(app)
 TEST_SECRET = "reviewpilot-test-secret"
+TEST_HEAD = "a" * 40
 
 
 @pytest.fixture(autouse=True)
 def configure_secret(monkeypatch):
     monkeypatch.setenv("GITHUB_WEBHOOK_SECRET", TEST_SECRET)
+    monkeypatch.delenv("AI_REVIEW_REPOSITORIES", raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -28,7 +35,13 @@ def github_requests(monkeypatch):
         if request.method == "POST":
             return httpx.Response(201, json={"id": 123})
 
-        return httpx.Response(200, json=[{"filename": "dice_roller.py"}])
+        if request.url.path.endswith("/pulls/1"):
+            return httpx.Response(200, json={"head": {"sha": TEST_HEAD}})
+
+        return httpx.Response(200, json=[{
+            "filename": "dice_roller.py",
+            "patch": '@@ -10,2 +10,2 @@\n total = 0\n-password = "old"\n+password = "dummy-secret"',
+        }])
 
     def create_mock_client():
         return httpx.AsyncClient(
@@ -38,7 +51,20 @@ def github_requests(monkeypatch):
         )
 
     monkeypatch.setattr(main, "create_github_client", create_mock_client)
+    monkeypatch.setattr(pr_review, "create_github_client", create_mock_client)
     return requests
+
+
+@pytest.fixture
+def gemini_sdk(monkeypatch):
+    client_factory = MagicMock()
+    async_client = client_factory.return_value.aio.__aenter__.return_value
+    async_client.interactions.create = AsyncMock()
+    monkeypatch.setattr(ai_review.genai, "Client", client_factory)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-api-key")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setenv("AI_REVIEW_REPOSITORIES", "example/ReviewPilot-Demo-App")
+    return client_factory, async_client.interactions.create
 
 
 def sign(body: bytes) -> str:
@@ -57,6 +83,123 @@ def post_webhook(event: str, payload: dict):
         },
         content=body,
     )
+
+
+def test_full_ai_review_pipeline_with_mocked_external_responses(gemini_sdk, github_requests):
+    client_factory, create_interaction = gemini_sdk
+    create_interaction.return_value = SimpleNamespace(output_text=json.dumps({"findings": [{
+        "file": "dice_roller.py",
+        "line": 4,
+        "category": "security",
+        "severity": "high",
+        "message": "Potential hardcoded credential",
+        "suggestion": "Read credentials from the environment",
+    }]}))
+
+    response = post_webhook("pull_request", {
+        "action": "synchronize",
+        "number": 1,
+        "repository": {"full_name": "example/ReviewPilot-Demo-App"},
+        "pull_request": {"head": {"sha": TEST_HEAD}},
+    })
+
+    assert response.status_code == 200
+    assert response.json()["comment_status"] == "scheduled"
+    client_factory.assert_called_once_with(api_key="test-api-key")
+    create_interaction.assert_awaited_once()
+    request = create_interaction.call_args.kwargs
+    assert request["model"] == "gemini-3.5-flash-lite"
+    assert request["system_instruction"] == ai_review.REVIEW_INSTRUCTIONS
+    assert request["store"] is False
+    assert request["response_format"]["mime_type"] == "application/json"
+    assert request["response_format"]["schema"] == ReviewResult.model_json_schema()
+    submitted = json.loads(request["input"])
+    assert submitted == {
+        "file": "dice_roller.py",
+        "code": '@@ -10,2 +10,2 @@\n total = 0\n-password = "[REDACTED]"\n+password = "[REDACTED]"',
+    }
+    client_factory.return_value.aio.__aexit__.assert_awaited_once()
+
+    comments = [request for request in github_requests if request.method == "POST"]
+    assert len(comments) == 2
+    summary, inline = [json.loads(comment.content) for comment in comments]
+    assert f"Reviewed commit: `{TEST_HEAD}`" in summary["body"]
+    assert "High: 1" in summary["body"]
+    assert "Read credentials from the environment" in summary["body"]
+    assert inline["commit_id"] == TEST_HEAD
+    assert inline["path"] == "dice_roller.py"
+    assert inline["line"] == 11
+    assert inline["side"] == "RIGHT"
+    assert "dummy-secret" not in summary["body"]
+    assert "dummy-secret" not in inline["body"]
+
+
+@pytest.mark.parametrize("output_text, expected_summary", [
+    ('{"findings": []}', "Gemini reported no findings"),
+    ("invalid JSON with dummy-sensitive-content", "AI review could not be completed"),
+    ('{"findings": [null]}', "AI review could not be completed"),
+    (None, "AI review could not be completed"),
+])
+def test_full_ai_review_pipeline_handles_provider_responses(
+    gemini_sdk, github_requests, output_text, expected_summary
+):
+    client_factory, create_interaction = gemini_sdk
+    create_interaction.return_value = SimpleNamespace(output_text=output_text)
+
+    response = post_webhook("pull_request", {
+        "action": "synchronize",
+        "number": 1,
+        "repository": {"full_name": "example/ReviewPilot-Demo-App"},
+        "pull_request": {"head": {"sha": TEST_HEAD}},
+    })
+
+    assert response.status_code == 200
+    assert response.json()["comment_status"] == "scheduled"
+    create_interaction.assert_awaited_once()
+    client_factory.return_value.aio.__aexit__.assert_awaited_once()
+    comments = [request for request in github_requests if request.method == "POST"]
+    assert len(comments) == 1
+    assert comments[0].url.path == "/repos/example/ReviewPilot-Demo-App/issues/1/comments"
+    body = json.loads(comments[0].content)["body"]
+    assert expected_summary in body
+    assert TEST_HEAD in body
+    assert "dummy-sensitive-content" not in body
+
+
+def test_full_ai_review_pipeline_handles_provider_timeout(gemini_sdk, github_requests):
+    client_factory, create_interaction = gemini_sdk
+    create_interaction.side_effect = TimeoutError("Provider request timed out")
+
+    response = post_webhook("pull_request", {
+        "action": "opened", "number": 1,
+        "repository": {"full_name": "example/ReviewPilot-Demo-App"},
+        "pull_request": {"head": {"sha": TEST_HEAD}},
+    })
+
+    assert response.status_code == 200
+    create_interaction.assert_awaited_once()
+    client_factory.return_value.aio.__aexit__.assert_awaited_once()
+    comments = [request for request in github_requests if request.method == "POST"]
+    assert len(comments) == 1
+    body = json.loads(comments[0].content)["body"]
+    assert "AI review could not be completed" in body
+    assert f"Attempted commit: `{TEST_HEAD}`" in body
+    assert "Provider request timed out" not in body
+
+
+def test_full_ai_review_pipeline_does_not_call_gemini_for_stale_event(gemini_sdk, github_requests):
+    client_factory, create_interaction = gemini_sdk
+
+    response = post_webhook("pull_request", {
+        "action": "synchronize", "number": 1,
+        "repository": {"full_name": "example/ReviewPilot-Demo-App"},
+        "pull_request": {"head": {"sha": "b" * 40}},
+    })
+
+    assert response.status_code == 200
+    assert [request.method for request in github_requests] == ["GET"]
+    client_factory.assert_not_called()
+    create_interaction.assert_not_awaited()
 
 
 @pytest.mark.parametrize("action", ["opened", "synchronize", "reopened"])
@@ -93,6 +236,208 @@ def test_webhook_receives_pull_request_event(action, github_requests):
     assert json.loads(comment_request.content) == {
         "body": "## ReviewPilot\n\nPull request received successfully.\n\nChanged files detected: **1**."
     }
+
+
+def test_authorized_webhook_reviews_sanitized_patch_and_publishes_summary(monkeypatch, github_requests):
+    monkeypatch.setenv("AI_REVIEW_REPOSITORIES", "example/ReviewPilot-Demo-App")
+    review = AsyncMock(return_value=ReviewResult.model_validate({"findings": [{
+        "file": "dice_roller.py",
+        "line": 4,
+        "category": "security",
+        "severity": "high",
+        "message": "Hardcoded credential",
+        "suggestion": "Use an environment variable",
+    }]}))
+    monkeypatch.setattr(pr_review, "review_code", review)
+
+    response = post_webhook("pull_request", {
+        "action": "synchronize",
+        "number": 1,
+        "repository": {"full_name": "example/ReviewPilot-Demo-App"},
+        "pull_request": {"head": {"sha": TEST_HEAD}},
+    })
+
+    assert response.status_code == 200
+    assert response.json()["comment_status"] == "scheduled"
+    assert response.json()["head_sha"] == TEST_HEAD
+    review.assert_awaited_once_with(
+        '@@ -10,2 +10,2 @@\n total = 0\n-password = "[REDACTED]"\n+password = "[REDACTED]"',
+        file="dice_roller.py",
+    )
+    assert [request.method for request in github_requests] == ["GET", "GET", "GET", "GET", "POST", "GET", "POST"]
+    assert github_requests[4].url.path == "/repos/example/ReviewPilot-Demo-App/issues/1/comments"
+    body = json.loads(github_requests[4].content)["body"]
+    assert "ReviewPilot AI Review" in body
+    assert f"Reviewed commit: `{TEST_HEAD}`" in body
+    assert "Potential findings: 1" in body
+    assert "High: 1" in body
+    assert "security" in body
+    assert "Use an environment variable" in body
+    assert "dummy-secret" not in body
+
+
+def test_authorized_webhook_posts_inline_comment_for_valid_changed_line(monkeypatch, github_requests):
+    monkeypatch.setenv("AI_REVIEW_REPOSITORIES", "example/ReviewPilot-Demo-App")
+    finding = {
+        "file": "dice_roller.py",
+        "line": 4,
+        "category": "security",
+        "severity": "high",
+        "message": "Hardcoded credential",
+        "suggestion": "Use an environment variable",
+    }
+    findings = [
+        finding,
+        {**finding, "line": 1},
+        {**finding, "line": 2},
+        {**finding, "line": 3},
+        {**finding, "line": 50},
+        {**finding, "file": "unreviewed.py"},
+    ]
+    monkeypatch.setattr(pr_review, "review_code", AsyncMock(
+        return_value=ReviewResult.model_validate({"findings": findings})
+    ))
+
+    response = post_webhook("pull_request", {
+        "action": "synchronize",
+        "number": 1,
+        "repository": {"full_name": "example/ReviewPilot-Demo-App"},
+        "pull_request": {"head": {"sha": TEST_HEAD}},
+    })
+
+    assert response.status_code == 200
+    assert response.json()["comment_status"] == "scheduled"
+    assert [request.method for request in github_requests] == ["GET", "GET", "GET", "GET", "POST", "GET", "POST"]
+    summary = json.loads(github_requests[4].content)["body"]
+    assert "Potential findings: 6" in summary
+    assert github_requests[-1].url.path == "/repos/example/ReviewPilot-Demo-App/pulls/1/comments"
+    inline = json.loads(github_requests[-1].content)
+    assert inline["commit_id"] == TEST_HEAD
+    assert inline["path"] == "dice_roller.py"
+    assert inline["line"] == 11
+    assert inline["side"] == "RIGHT"
+    assert "Hardcoded credential" in inline["body"]
+    assert "Use an environment variable" in inline["body"]
+
+
+def test_stale_webhook_head_skips_review_before_fetch(monkeypatch, github_requests):
+    monkeypatch.setenv("AI_REVIEW_REPOSITORIES", "example/ReviewPilot-Demo-App")
+    review = AsyncMock(return_value=ReviewResult.model_validate({
+        "findings": [{
+            "file": "dice_roller.py", "line": 4, "category": "bug", "severity": "medium",
+            "message": "Potential bug", "suggestion": "Correct the expression",
+        }]
+    }))
+    monkeypatch.setattr(pr_review, "review_code", review)
+
+    response = post_webhook("pull_request", {
+        "action": "synchronize", "number": 1,
+        "repository": {"full_name": "example/ReviewPilot-Demo-App"},
+        "pull_request": {"head": {"sha": "b" * 40}},
+    })
+
+    assert response.status_code == 200
+    assert [request.method for request in github_requests] == ["GET"]
+    review.assert_not_awaited()
+
+
+@pytest.mark.parametrize("head_sequence, reviewed", [
+    ([TEST_HEAD, "b" * 40], False),
+    ([TEST_HEAD, TEST_HEAD, "b" * 40], True),
+])
+def test_commit_change_prevents_outdated_review_publication(
+    monkeypatch, github_requests, head_sequence, reviewed
+):
+    monkeypatch.setenv("AI_REVIEW_REPOSITORIES", "example/ReviewPilot-Demo-App")
+    heads = AsyncMock(side_effect=[{"head": {"sha": sha}} for sha in head_sequence])
+    monkeypatch.setattr(pr_review, "fetch_pull_request", heads)
+    review = AsyncMock(return_value=ReviewResult(findings=[]))
+    monkeypatch.setattr(pr_review, "review_code", review)
+
+    response = post_webhook("pull_request", {
+        "action": "synchronize", "number": 1,
+        "repository": {"full_name": "example/ReviewPilot-Demo-App"},
+        "pull_request": {"head": {"sha": TEST_HEAD}},
+    })
+
+    assert response.status_code == 200
+    assert response.json()["comment_status"] == "scheduled"
+    assert heads.await_count == len(head_sequence)
+    assert review.await_count == int(reviewed)
+    assert [request.method for request in github_requests] == ["GET"]
+
+
+def test_authorized_webhook_without_head_does_not_schedule_review(monkeypatch, github_requests):
+    monkeypatch.setenv("AI_REVIEW_REPOSITORIES", "example/ReviewPilot-Demo-App")
+    review = AsyncMock()
+    monkeypatch.setattr(pr_review, "review_code", review)
+
+    response = post_webhook("pull_request", {
+        "action": "synchronize", "number": 1,
+        "repository": {"full_name": "example/ReviewPilot-Demo-App"},
+    })
+
+    assert response.status_code == 200
+    assert response.json()["comment_status"] == "skipped_missing_head"
+    assert github_requests == []
+    review.assert_not_awaited()
+
+
+def test_failed_head_lookup_prevents_ai_review(monkeypatch, github_requests):
+    monkeypatch.setenv("AI_REVIEW_REPOSITORIES", "example/ReviewPilot-Demo-App")
+    request = httpx.Request("GET", "https://api.github.com/repos/example/demo/pulls/1")
+    monkeypatch.setattr(pr_review, "fetch_pull_request", AsyncMock(side_effect=httpx.ConnectError(
+        "Connection failed", request=request,
+    )))
+    review = AsyncMock()
+    monkeypatch.setattr(pr_review, "review_code", review)
+
+    response = post_webhook("pull_request", {
+        "action": "synchronize", "number": 1,
+        "repository": {"full_name": "example/ReviewPilot-Demo-App"},
+        "pull_request": {"head": {"sha": TEST_HEAD}},
+    })
+
+    assert response.status_code == 200
+    assert response.json()["comment_status"] == "scheduled"
+    assert github_requests == []
+    review.assert_not_awaited()
+
+
+def test_authorized_webhook_reports_failed_ai_review(monkeypatch, github_requests):
+    monkeypatch.setenv("AI_REVIEW_REPOSITORIES", "example/ReviewPilot-Demo-App")
+    monkeypatch.setattr(pr_review, "review_code", AsyncMock(side_effect=RuntimeError("private details")))
+
+    response = post_webhook("pull_request", {
+        "action": "opened",
+        "number": 1,
+        "repository": {"full_name": "example/ReviewPilot-Demo-App"},
+        "pull_request": {"head": {"sha": TEST_HEAD}},
+    })
+
+    assert response.status_code == 200
+    assert response.json()["comment_status"] == "scheduled"
+    body = json.loads(github_requests[-1].content)["body"]
+    assert "AI review could not be completed" in body
+    assert f"Attempted commit: `{TEST_HEAD}`" in body
+    assert "private details" not in body
+    assert "no findings" not in body
+
+
+def test_unauthorized_webhook_preserves_count_comment_without_ai(monkeypatch, github_requests):
+    monkeypatch.setenv("AI_REVIEW_REPOSITORIES", "example/other")
+    review = AsyncMock()
+    monkeypatch.setattr(pr_review, "review_code", review)
+
+    response = post_webhook("pull_request", {
+        "action": "opened",
+        "number": 1,
+        "repository": {"full_name": "example/ReviewPilot-Demo-App"},
+    })
+
+    assert response.json()["comment_status"] == "published"
+    review.assert_not_awaited()
+    assert "Changed files detected: **1**" in json.loads(github_requests[1].content)["body"]
 
 
 def test_webhook_ignores_closed_pull_request(github_requests):

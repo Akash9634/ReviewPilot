@@ -60,3 +60,31 @@ async def publish_pull_request_comment(
         raise ValueError("GitHub did not return a comment ID")
 
     return comment["id"]
+
+
+async def publish_inline_review_comment(
+    client: httpx.AsyncClient,
+    owner: str,
+    repo: str,
+    pull_number: int,
+    *,
+    commit_id: str,
+    file: str,
+    line: int,
+    body: str,
+) -> int:
+    path = f"{_pull_request_path(owner, repo, pull_number)}/comments"
+    response = await client.post(path, json={
+        "body": body,
+        "commit_id": commit_id,
+        "path": file,
+        "line": line,
+        "side": "RIGHT",
+    })
+    response.raise_for_status()
+
+    comment = response.json()
+    if not isinstance(comment, dict) or type(comment.get("id")) is not int:
+        raise ValueError("GitHub did not return an inline comment ID")
+
+    return comment["id"]

@@ -1,9 +1,15 @@
 import asyncio
+import json
 
 import httpx
 import pytest
 
-from github_client import create_github_client, fetch_pull_request, fetch_pull_request_files
+from github_client import (
+    create_github_client,
+    fetch_pull_request,
+    fetch_pull_request_files,
+    publish_inline_review_comment,
+)
 
 
 @pytest.mark.parametrize(
@@ -93,3 +99,31 @@ def test_fetch_pull_data_raises_for_github_error(fetch_pull_data):
         asyncio.run(fetch())
 
     assert error.value.response.status_code == 404
+
+
+def test_publish_inline_review_comment_sends_file_line_and_commit():
+    sha = "a" * 40
+
+    def handle_request(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        assert request.url.path == "/repos/example/demo/pulls/1/comments"
+        assert json.loads(request.content) == {
+            "body": "Potential bug",
+            "commit_id": sha,
+            "path": "calculator.py",
+            "line": 11,
+            "side": "RIGHT",
+        }
+        return httpx.Response(201, json={"id": 456})
+
+    async def publish():
+        async with httpx.AsyncClient(
+            base_url="https://api.github.com",
+            transport=httpx.MockTransport(handle_request),
+        ) as client:
+            return await publish_inline_review_comment(
+                client, "example", "demo", 1, commit_id=sha,
+                file="calculator.py", line=11, body="Potential bug",
+            )
+
+    assert asyncio.run(publish()) == 456

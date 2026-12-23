@@ -6,10 +6,10 @@ Build an AI-powered Pull Request Review, Security Analysis and Automated Quality
 
 ## Current Progress
 
-- Current day: Day 2
-- Current step: 2.17 — Update documentation and complete knowledge review
+- Current day: Day 3
+- Current step: 3.16 — Update documentation and complete knowledge review
 - Project status: In progress
-- Last verified milestone: 2.16 — Test webhook and GitHub API integration
+- Last verified milestone: 3.15 — Test AI integration using mocked responses
 
 Follow AGENTS.md throughout development.
 
@@ -76,7 +76,7 @@ Detect real Pull Request events and automatically interact with GitHub.
 - [x] 2.14 Handle opened, synchronize and reopened events.
 - [x] 2.15 Automatically publish a PR comment.
 - [x] 2.16 Test webhook and GitHub API integration.
-- [ ] 2.17 Update documentation and complete knowledge review.
+- [ ] 2.17 Update documentation and complete knowledge review. Documentation updated; knowledge review deferred at the user's request.
 
 ## Completion Criteria
 
@@ -92,21 +92,21 @@ Analyse PR code changes and generate meaningful review suggestions.
 
 ### Tasks
 
-- [ ] 3.1 Understand LLM APIs and structured responses.
-- [ ] 3.2 Select an AI provider.
-- [ ] 3.3 Configure the AI API key securely.
-- [ ] 3.4 Install the required AI dependencies.
-- [ ] 3.5 Create an AI review service.
-- [ ] 3.6 Analyse a small sample code snippet.
-- [ ] 3.7 Define structured review finding models.
-- [ ] 3.8 Design the code review prompt.
-- [ ] 3.9 Analyse authorized, sanitized PR changes.
-- [ ] 3.10 Classify findings by category and severity.
-- [ ] 3.11 Generate code improvement suggestions.
-- [ ] 3.12 Publish a PR review summary.
-- [ ] 3.13 Publish inline comments on valid changed lines.
-- [ ] 3.14 Associate findings with the reviewed commit SHA.
-- [ ] 3.15 Test AI integration using mocked responses.
+- [x] 3.1 Understand LLM APIs and structured responses.
+- [x] 3.2 Select an AI provider.
+- [x] 3.3 Configure the AI API key securely.
+- [x] 3.4 Install the required AI dependencies.
+- [x] 3.5 Create an AI review service.
+- [x] 3.6 Analyse a small sample code snippet.
+- [x] 3.7 Define structured review finding models.
+- [x] 3.8 Design the code review prompt.
+- [x] 3.9 Analyse authorized, sanitized PR changes.
+- [x] 3.10 Classify findings by category and severity.
+- [x] 3.11 Generate code improvement suggestions.
+- [x] 3.12 Publish a PR review summary.
+- [x] 3.13 Publish inline comments on valid changed lines.
+- [x] 3.14 Associate findings with the reviewed commit SHA.
+- [x] 3.15 Test AI integration using mocked responses.
 - [ ] 3.16 Update documentation and complete knowledge review.
 
 ## Completion Criteria
@@ -335,3 +335,21 @@ Record unresolved development issues here.
 - 2026-12-20 — Step 2.14 verified. After correcting the example GitHub token handling, all thirty tests passed, the running backend returned one changed file for demo PR #1, and the user confirmed successful GitHub redelivery.
 - 2026-12-21 — Step 2.15 verified. All thirty-two backend tests passed, and the user supplied a screenshot of the automatically published ReviewPilot comment on the demo PR with one changed file.
 - 2026-12-21 — Step 2.16 verified. The user confirmed the complete live integration flow worked, and the backend suite was rerun with thirty-two passing tests.
+- 2026-12-21 — Steps 3.1 and 3.2 completed. Reviewed structured LLM responses and selected the Gemini API with the user's confirmation. Google's documentation confirms Python SDK and Pydantic-compatible structured output support.
+- 2026-12-21 — Step 3.3 verified. The user stored the Gemini API key in the root environment file, python-dotenv loaded it successfully without displaying it, and Git confirmed the file is ignored.
+- 2026-12-21 — Step 3.4 verified. Google GenAI 3.12.0 imported successfully, the runtime pin was satisfied, pip check passed, and all 32 backend tests passed.
+- 2026-12-22 — Step 3.5 confirmed. The standalone async Gemini review service was verified using mocked SDK responses, and all 38 backend tests passed.
+- 2026-12-22 — Step 3.6 confirmed. The earlier live Gemini review identified division by zero in a synthetic snippet. All 38 backend tests passed again, and a repeat live request returned HTTP 503 due to temporary model demand.
+- 2026-12-22 — Step 3.7 confirmed. Defined Pydantic review finding and result models with category and severity enums. All 51 backend tests passed, including 13 new model validation cases.
+- 2026-12-22 — Step 3.8 confirmed. Expanded the prompt, requested structured JSON using the Pydantic schema, and validated responses locally. All 56 backend tests passed. Live verification of the structured request is pending.
+- 2026-12-23 — Step 3.9 confirmed. All 69 backend tests passed, and the public demo PR patch was retrieved, sanitized and inspected. The configured Helium model timed out on two attempts. A temporary Gemini 3.5 Flash-Lite override returned a valid empty findings list, confirming live structured PR analysis.
+- 2026-12-23 — Step 3.10 verified with 70 passing tests. Defined the classification criteria for category and severity. The user authorized continuing through Step 3.12 before live PR testing.
+- 2026-12-23 — Step 3.11 verified with 71 passing tests. Improved the suggestion instructions and rejected whitespace-only suggestions.
+- 2026-12-23 — Step 3.12 implemented with 76 passing tests. Signed webhook processing schedules authorized AI review and publication of a GitHub summary. Live PR publication awaits the user's demo branch push and confirmation.
+- 2026-12-23 — Step 3.12 confirmed. After an initial GitHub webhook delivery timeout, the user confirmed successful automatic publication of a ReviewPilot AI Review comment on demo PR #1. Gemini reported one medium-severity bug in `dice_roller.py`, identifying subtraction of the modifier instead of addition and recommending the corrected expression.
+- 2026-12-23 — Step 3.13 implemented with 89 passing tests. Maps valid added patch lines to actual file lines and publishes inline comments using the event commit after a current-head check. Read-only live demo mapping confirmed patch line 43 maps to file line 42. Live inline publication awaits user testing and confirmation.
+- 2026-12-23 — Step 3.13 confirmed. The user verified that inline review comments work in the demo PR.
+- 2026-12-23 — Step 3.14 implemented with 96 passing tests. The review associates findings with the signed event commit, checks the head around background patch retrieval and publication, and includes the commit SHA in the summary. Read-only demo verification accepted the current head before and after retrieval and rejected a stale SHA. User confirmation awaits.
+- 2026-12-23 — Step 3.14 confirmed based on passing automated tests and live read-only GitHub commit checks. The user authorized completing the remaining Day 3 steps.
+- 2026-12-23 — Step 3.15 verified. Seven additional integration cases exercise the signed webhook through the real application logic with GitHub MockTransport and mocked Gemini SDK responses, covering successful structured findings, empty results, malformed responses, timeouts and stale events. The complete suite reported 103 passing tests.
+- 2026-12-23 — Step 3.16 documentation updated. The Day 3 knowledge review and independent coding exercise await user participation or confirmation.

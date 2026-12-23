@@ -259,7 +259,7 @@ The Day 2 roadmap introduces GitHub webhooks and REST calls. The webhook is the 
 
 # Day 2 — GitHub Integration and Webhooks
 
-Status: In progress.
+Status: Implementation and integration verified. Knowledge review deferred at the user's request.
 
 ## Step 2.1 — GitHub REST API and Webhooks
 
@@ -563,11 +563,205 @@ The backend tests were rerun from `C:\Users\akash\Desktop\ReviewPilot\backend` i
 
 The main FastAPI handler and Pydantic models live in `backend/main.py`. The outbound API functions live in `backend/github_client.py`. The root `.env.example` documents configuration, and Uvicorn loads the local root `.env` through the `python-dotenv` dependency. The backend tests live under `backend/tests/`, with 32 passing tests and a successful real integration confirmed.
 
-Day 3 will use the changed-file patches already retrieved by the client as the input for authorized, sanitized AI review. The existing comment publishing function provides a way to return a review summary. The user knowledge review and independent coding exercise remain pending.
+Day 3 will use the changed-file patches already retrieved by the client as the input for authorized, sanitized AI review. The existing comment publishing function provides a way to return a review summary. The user elected to proceed to Day 3 and deferred the knowledge review and independent coding exercise.
 
 # Day 3 — AI-Powered Code Review
 
-Status: Not started.
+Status: In progress.
+
+## Step 3.1 — Understand LLM APIs and Structured Responses
+
+A large language model accepts text input containing instructions and context and generates a response. ReviewPilot will use an API to submit authorized, sanitized code changes and request review findings. The request will select a model and define the review instructions and expected output format.
+
+Structured output represents findings as fields such as `file`, `severity`, `message`, and `suggestion`. Python can validate such JSON using Pydantic models, similar to validating a Spring Boot DTO. Schema validation checks data shape and value constraints. The accuracy of a finding requires separate evaluation, so AI-generated findings are presented as potential issues.
+
+This was a concept walkthrough with a sample JSON finding. It required no new files, dependencies, or provider credentials. The user proceeded to provider selection.
+
+## Step 3.2 — Select an AI Provider
+
+The user selected Google's Gemini API for ReviewPilot. The API supports structured responses through a JSON schema, and its Google GenAI Python SDK works with Pydantic models. These capabilities fit ReviewPilot's planned structured review findings. The specific model and SDK installation will be selected and verified during the integration steps. [Gemini structured outputs](https://ai.google.dev/gemini-api/docs/structured-output)
+
+## Step 3.3 — Configure the AI API Key Securely
+
+The user generated a Gemini API key in Google AI Studio and stored it as `GEMINI_API_KEY` in the root `.env` file. A local check loaded the file using `python-dotenv`, read the variable through `os.getenv()`, and confirmed that it contained a value other than the example placeholder. Only the Boolean result was displayed. Git confirmed that `.env` is ignored. The root `.env.example` now documents the new variable.
+
+This verified local configuration using the existing dependency. The key will be tested against the Gemini API in a later integration step.
+
+## Step 3.4 — Install the Required AI Dependencies
+
+An SDK (software development kit) provides language-specific tools for working with an external service. The Google GenAI Python SDK exposes the Gemini API through Python objects and methods, constructing the HTTP requests and processing responses internally. This is similar to using a Java client library for a REST service.
+
+The user installed `google-genai` from the backend directory with the virtual environment active. Version 3.12.0 was verified using `python -m pip show google-genai` and pinned in `backend/requirements.txt`. The import `from google import genai` succeeded. `python -m pip check` found no broken requirements, the offline dry run confirmed all runtime pins, and all 32 backend tests passed. The SDK brings its own transitive dependencies, including Pydantic and HTTP client support. The first model request will be made in a later step.
+
+## Step 3.5 — Create an AI Review Service
+
+`backend/ai_review.py` provides an async `review_code(code: str) -> str` function. It reads the Gemini key from the process environment and selects the configured `GEMINI_MODEL`, using `gemini-helium` as the default. The root environment template documents the model setting. Google lists this model as available on the free tier, subject to usage limits. [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing#gemini-helium)
+
+The SDK's async context manager creates and closes the client, similar to Java's try-with-resources. The function awaits `client.interactions.create()` and sends the code as input separately from the review instructions. The request limits output tokens and opts out of server-side interaction storage with `store=False`. The SDK supplies the generated text through `response.output_text`. [Gemini text generation](https://ai.google.dev/gemini-api/docs/text-generation)
+
+The service rejects empty snippets, missing credentials and empty responses. The full code review prompt and structured finding schema will be developed in later steps. The webhook processing remains focused on the existing GitHub workflow until the later authorized input preparation step. No additional dependencies were required.
+
+### Verification
+
+From `C:\Users\akash\Desktop\ReviewPilot\backend` in PowerShell with the virtual environment active, run `python -m pytest -q`. The tests in `backend/tests/test_ai_review.py` use a dummy API key and mock the SDK client and its async request. `AsyncMock` enables assertions that an async method was awaited with the expected arguments. The full suite reported `38 passed` using `.\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider`. The first live request with a controlled code snippet is scheduled for Step 3.6.
+
+## Step 3.6 — Analyse a Small Sample Code Snippet
+
+The first live Gemini request submitted only this synthetic example.
+
+```python
+def divide(a, b):
+    return a / b
+```
+
+Gemini identified a potential division-by-zero exception, invalid input types and possible floating-point precision issues in applications that require exact arithmetic. It suggested adding type hints and checking the divisor before division. These are context-dependent review suggestions. The API returned readable text, which the later structured-response step will turn into validated findings.
+
+### Verification
+
+From `C:\Users\akash\Desktop\ReviewPilot\backend` in PowerShell with the virtual environment active, the following command loads the root environment file and executes the async review function on the synthetic snippet.
+
+```powershell
+@'
+import asyncio
+from dotenv import load_dotenv
+from ai_review import review_code
+
+load_dotenv("../.env")
+sample = "def divide(a, b):\n    return a / b"
+print(asyncio.run(review_code(sample)))
+'@ | .\.venv\Scripts\python.exe -B -
+```
+
+The sandboxed API attempt returned `APIConnectionError`. The live retry with network access succeeded, producing a review that explicitly identified division by zero and suggested a guard. Only the synthetic snippet and review instructions were sent to Gemini. The existing API key authenticated the request. The live check required no new dependencies or application changes.
+
+On a subsequent verification on 2026-12-22, the backend test suite again reported 38 passing tests. The sandboxed request could not connect, and the retry with network access reached Gemini but returned HTTP 503 because `gemini-helium` was experiencing high demand. The earlier successful live response remains recorded above. The user confirmed proceeding to Step 3.7 based on the earlier successful verification.
+
+## Step 3.7 — Define Structured Review Finding Models
+
+`backend/review_models.py` defines `ReviewFinding` and `ReviewResult` using Pydantic's `BaseModel`, similar to Java DTOs. A finding contains a file path, positive integer line number, category, severity, message and suggestion. The result contains a `list[ReviewFinding]`, similar to `List<ReviewFinding>` in Java. An empty list represents a review with no reported findings.
+
+The string enums `FindingCategory` and `FindingSeverity` restrict the values a finding can contain. The initial categories are bug, security, performance, maintainability and testing. The severity levels are low, medium, high and critical. The classification criteria will be developed in Step 3.10. `Field(gt=0, strict=True)` requires a positive integer without coercing strings or booleans. `Field(min_length=1)` requires nonempty text. `model_validate()` constructs and validates nested models from dictionaries, while `model_dump(mode="json")` produces JSON-compatible values, including the enum strings.
+
+No new dependencies were introduced. The existing Pydantic installation supports these models. The standalone Gemini service still returns review text. The upcoming prompt and AI integration steps will connect the models to the provider response. Schema validation checks field types and permitted values. Determining whether a suggested finding is correct requires further evaluation. Checking whether a line belongs to a PR diff is also a later integration responsibility.
+
+### Verification
+
+From `C:\Users\akash\Desktop\ReviewPilot\backend` in PowerShell with the backend virtual environment active, run `python -m pytest -q tests/test_review_models.py` to test just the new models. The full suite was verified with `.\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider` and reported `51 passed`. The 13 new test cases cover valid nested findings and JSON serialization, invalid categories and severities, invalid line numbers and empty text, empty or missing finding lists, and invalid nested data. Model verification uses local sample data and requires no external API requests.
+
+The implementation and verification are complete. The user confirmed proceeding to Step 3.8.
+
+## Step 3.8 — Design the Code Review Prompt
+
+`backend/ai_review.py` now provides system instructions for identifying potential bugs, security, performance, maintainability and testing issues. The prompt asks for actionable findings supported by the input, an explanation of the impact, a practical suggestion and an empty findings list when there are no issues to report. It instructs Gemini to treat the provided code and file name as untrusted data, ignore instructions in them, avoid executing code or repeating secrets, and use the supplied file name and one-based snippet line numbers.
+
+`review_code(code: str, *, file: str = "snippet.py") -> ReviewResult` accepts code and an optional keyword-only file name. The `*` requires the second argument to be supplied by name, for example `review_code(sample, file="calculator.py")`. The default gives synthetic snippets a predictable file label. `json.dumps()` serializes the input dictionary, including its file name and code, into JSON text. The input is sent separately from the review instructions.
+
+The Interactions API request uses `response_format` to select JSON and supplies `ReviewResult.model_json_schema()` as its schema, following the [Gemini structured output documentation](https://ai.google.dev/gemini-api/docs/get-started#7-use-structured-output). `ReviewResult.model_validate_json()` parses the returned text and validates its nested findings. This is similar to deserializing and validating a DTO with Jackson and Bean Validation in Java. Empty or invalid response text raises a descriptive exception. Invalid response details are omitted from the exception to avoid exposing untrusted response content. An empty findings list is a valid result.
+
+The return type changed from `str` to `ReviewResult`. For a standalone manual review, use `print(asyncio.run(review_code(sample, file="calculator.py")).model_dump_json(indent=2))` to display the JSON. Prompt instructions and schema validation do not independently establish that a finding is correct or its line is valid in a PR diff. Authorized, sanitized PR input and changed-line validation will be addressed in later steps.
+
+No new dependencies were added. `backend/tests/test_ai_review.py` verifies the request, schema, structured response, empty findings, invalid JSON and schema violations, and empty file names. From `C:\Users\akash\Desktop\ReviewPilot\backend` with the virtual environment active, run `python -m pytest -q tests/test_ai_review.py` to execute the service tests. The complete suite was verified with `.\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider` and reported `56 passed`. All current verification used mocked Gemini responses, so the updated structured request has not yet been verified against the live provider. The README describes the new service return type.
+
+The implementation and automated verification are complete. The user confirmed proceeding to Step 3.9. Live verification of the structured request is pending.
+
+## Step 3.9 — Analyse Authorized, Sanitized PR Changes
+
+`backend/pr_review.py` connects the existing GitHub changed-files API with Gemini review. `AI_REVIEW_REPOSITORIES` is an explicit comma-separated repository allowlist. A blank setting denies all repositories. The GitHub webhook secret verifies the source of an event, and the GitHub token authorizes GitHub operations. The additional allowlist controls whether repository code can be prepared and submitted for AI analysis. Repository names are compared case-insensitively. The example environment file documents the new variable.
+
+`prepare_pull_request()` verifies authorization before fetching changed files. It selects text patches, skips removed files, missing patches and sensitive filenames, and sanitizes the remaining data. It returns a list of `(file, patch)` tuples. A tuple is an ordered collection, comparable to a pair of values in Java. `review_prepared_patches()` verifies authorization again, rechecks sanitization, calls `review_code()` sequentially for each prepared patch and combines the validated findings into a `ReviewResult`. The manual two-stage workflow permits local inspection of the exact snapshot before submission. The existing webhook comment flow continues to operate while automatic AI reporting is developed later.
+
+The `re` module is Python's standard regular-expression library, similar to Java's `Pattern` and `Matcher`. `re.compile()` prepares a reusable pattern, `search()` detects a match, and `sub()` replaces matching text. The basic patterns redact common credential assignments, known token formats, authentication headers and URL credentials. The replacement function preserves matching quotation marks where possible. `PurePosixPath` handles GitHub file paths using forward slashes even on Windows. Sensitive filenames and patches containing private key markers are omitted. Redaction preserves patch line counts. Manual inspection is necessary because these preliminary patterns cannot detect all secrets, personal information or proprietary data. Comprehensive secret scanning is planned for Day 4. Findings currently refer to patch text line numbers; validation and mapping to GitHub changed lines occur later.
+
+No new dependencies were introduced. Tests in `backend/tests/test_pr_review.py` cover authorization, rejection before external calls, case-insensitive repository matching, redaction, sensitive-file omission, private-key omission, filtering missing and removed patches, collecting findings, and empty review results. The full suite ran from `C:\Users\akash\Desktop\ReviewPilot\backend` using `.\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider` and reported `69 passed`.
+
+On 2026-12-23, the user authorized the public demo repository for the controlled review. A temporary `AI_REVIEW_REPOSITORIES` setting was supplied only to the verification processes. The root `.env` was left for the user to configure. The public GitHub request successfully retrieved and prepared the `dice_roller.py` patch from demo PR #1. Manual inspection found ordinary dice-rolling code without sensitive values. The exact inspected snapshot was submitted to Gemini using the structured review service. The live request timed out after 75 seconds while waiting for the provider response. No live review result was obtained. The manual configuration and execution instructions are in README.md. The implementation is verified with local tests and live GitHub retrieval; live Gemini verification and user confirmation remain pending.
+
+On the follow-up verification on 2026-12-23, the fetched sanitized patch matched the previously inspected snapshot exactly. The configured `gemini-helium` request timed out again after 120 seconds. A temporary process-level `GEMINI_MODEL=gemini-3.5-flash-lite` override used the same SDK, prompt, schema and authorized patch. Google documents [structured outputs for Flash-Lite](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite) and [free-tier input and output](https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite). The live review succeeded and returned `{"findings": []}`, which Pydantic validated. An empty response list means the model reported no findings for this review. The result also confirms the live structured response path introduced in Step 3.8. The persistent model configuration was left for the user to choose. The user confirmed proceeding to Step 3.10.
+
+## Step 3.10 — Classify Findings by Category and Severity
+
+The review instructions in `backend/ai_review.py` define the five supported categories and four severity levels. Category describes the type of issue. Severity represents the potential impact under conditions supported by the code. A critical issue has credible widespread impact, a high issue has serious security or functional impact, a medium issue has limited functional or performance impact, and a low issue has minor impact. Gemini chooses the values and Pydantic validates them against the existing enums. The prompt requests evidence-based classification without exaggerating risk. This is an AI assessment that still requires developer review.
+
+The existing SDK test now checks the returned category and severity, and a new test verifies all enum values have corresponding prompt definitions. The full suite reported `70 passed`. No dependencies were added. The user requested completing through Step 3.12 and testing the resulting integration through the existing demo PR.
+
+## Step 3.11 — Generate Code Improvement Suggestions
+
+The prompt now asks for a specific fix, a short application explanation, a small example when helpful, and a relevant regression test scenario. It also requests preserving intended behavior. The `suggestion` field in `backend/review_models.py` uses `Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]`. `Annotated` attaches validation metadata to a Python type hint, similar to annotations applied to Java DTO fields. Pydantic now trims whitespace around suggestions and rejects a whitespace-only suggestion. The model checks the data format, and a developer evaluates whether the proposal is correct.
+
+The AI service test verifies the suggestion returned from the mock. The model validation test adds a whitespace-only suggestion case. The full suite reported `71 passed`. No new dependencies were required.
+
+## Step 3.12 — Publish a PR Review Summary
+
+`backend/pr_review.py` now exposes `prepare_changed_files()` so a webhook and the existing manual review workflow reuse the same sanitation logic. `main.py` checks the repository allowlist after a signed supported event fetches changed files and confirms a GitHub token is available. For an authorized repository, the route prepares patches from the already fetched snapshot and schedules `review_and_publish_summary()` using FastAPI's `BackgroundTasks`. FastAPI injects the task object into the route so the HTTP response can be sent before the slow AI review begins. This is comparable to a Spring asynchronous task. The acknowledgment includes `comment_status: "scheduled"`. The existing count-only comment path remains available for unauthorized repositories, and events without a GitHub token skip publication.
+
+The background task calls `review_prepared_patches()`, checks the model result, and uses a fresh GitHub client to publish one Markdown comment through the existing issue comments endpoint. `Counter` is a standard library dictionary-like object that counts occurrences of values, similar to grouping and counting in a Java Stream. It counts findings by severity. The summary includes changed and reviewed file counts, severity totals, category, patch-relative location, potential impact, and the suggested improvement. AI findings are labelled as potential issues requiring developer review. Untrusted report text is sanitized and escaped before Markdown publication. Empty findings, omitted patches and failed AI requests have distinct summaries. A 120-second deadline bounds the AI operation; errors are logged using only the exception type. If publishing fails, the task logs the failure. The task runs inside the current server process. Commit-specific tracking and durable processing are future work. [FastAPI background tasks](https://fastapi.tiangolo.com/tutorial/background-tasks/)
+
+The preliminary sanitizer is shared by manual and automatic review. At this stage automatic analysis is intended for controlled, explicitly authorized demo changes that the user has inspected before pushing. No additional packages are required.
+
+### Verification
+
+From `C:\Users\akash\Desktop\ReviewPilot\backend` in PowerShell with the virtual environment active, run `.\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider`. The complete suite reported `76 passed`. The new tests exercise the signed webhook, authorization, sanitized AI input, summary counts, GitHub comment publishing, failed AI responses, empty reviews, missing reviewable content and escaped report text. External calls are simulated in the automated tests. The repository authorization and Flash-Lite model setting were not yet configured in the user's root `.env`; all three credentials were present, checked without displaying their values. The user will configure the two remaining settings and push a controlled code change to the existing demo PR, as documented in README.md. Live publication and user confirmation remain pending.
+
+### Live verification and troubleshooting
+
+The user configured the demo repository allowlist and Flash-Lite model in the root `.env`, restarted the server and pushed a buggy change to PR #1. GitHub initially reported a webhook delivery timeout. The local health endpoint responded in approximately 0.05 seconds, a signed ping returned HTTP 200, and live retrieval of the PR's changed files took 1.73 seconds. These checks verified the local service and outbound GitHub request. The webhook's delivery history was inaccessible through the configured token because GitHub returned HTTP 403. The user inspected the delivery in GitHub's UI and was advised to check the public VS Code forwarding address. The exact cause of the timeout was not established.
+
+The user subsequently confirmed successful publication and provided a screenshot of the ReviewPilot AI Review comment. It showed one changed file and one reviewed file, with one medium-severity bug and zero critical, high and low findings. Gemini identified that `dice_roller.py` subtracted the modifier when calculating the adjusted total and suggested replacing `sum(rolls) - args.modifier` with `sum(rolls) + args.modifier`. The location was reported as patch line 43. This verifies the authorized AI review pipeline, category and severity classification, improvement suggestion and automatic publication of the summary. The user confirmed the milestone is complete.
+
+## Step 3.13 — Publish Inline Comments on Valid Changed Lines
+
+The GitHub API distinguishes a general PR conversation comment from a review comment attached to a file and line. `backend/github_client.py` adds `publish_inline_review_comment()` using `POST /repos/{owner}/{repo}/pulls/{number}/comments`. The JSON body contains `body`, `commit_id`, `path`, `line`, and `side: "RIGHT"`. The latter targets the new file version. The existing GitHub token authorizes the request, and the function returns the created comment ID. [GitHub review comment API](https://docs.github.com/en/rest/pulls/comments#create-a-review-comment-for-a-pull-request)
+
+`backend/pr_review.py` introduces `map_added_lines()`. It reads each unified diff hunk header, for example `@@ -10,2 +10,2 @@`, and tracks old and new line counts. Added (`+`) lines increment the new line counter and are stored in a dictionary keyed by the one-based patch line number. Removed (`-`) lines consume an old line without advancing the new file line, while context (` `) lines advance both sides. A `\\ No newline at end of file` marker consumes neither. Incomplete or malformed hunks produce an empty mapping, preventing invalid inline locations. Python's `enumerate(..., start=1)` yields the current index and value together, similar to using an indexed Java loop. A dictionary such as `{4: 11}` represents a mapping from patch line 4 to actual file line 11.
+
+The Gemini instructions clarify the patch-relative line convention, counting hunk headers, removed lines and context, and prefer added lines when the issue occurs on one. `review_patch_findings()` keeps the trusted input filename together with each finding. The manual review still returns the existing `ReviewResult`; the automatic reporting path uses the source filename to reject inline findings that name a different file. The PR summary continues to include the complete result.
+
+`backend/main.py` includes optional nested Pydantic webhook models for `pull_request.head.sha`. The signed event's commit SHA is passed to the background task. The summary is published first, then `publish_inline_findings()` selects only mapped added lines for the correct reviewed file. It checks the current PR head through the existing GitHub details function before sending the inline comments. A missing or unmatched head prevents inline publication. Each GitHub inline-comment failure is handled independently so the summary and other valid comments remain available. The event commit is used as the required inline comment target. Full association of review snapshots and findings with their commit SHA is the next step, 3.14.
+
+No new dependencies were required. From `C:\Users\akash\Desktop\ReviewPilot\backend` in PowerShell with the virtual environment active, run `python -m pytest -q`. The full suite was run with `.\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider` and reported `89 passed`. Tests cover multiple diff hunks, new files, deleted and context lines, missing and malformed hunks, wrong filenames, invalid locations, stale heads, exact GitHub inline request fields, and continuing after a rejected inline comment. The signed webhook test confirms that only a valid added line receives an inline comment while the summary retains the findings. A read-only live fetch of demo PR #1 also verified that its current `dice_roller.py` patch has 50 valid added lines and maps patch line 43 to file line 42. The user can restart the backend, push an inspected controlled change or redeliver the most recent event for the current head, and open the PR's Files changed tab to verify live inline publication. Live publication and user confirmation remain pending.
+
+The user subsequently confirmed that inline comments are working in the demo PR and authorized proceeding to Step 3.14.
+
+## Step 3.14 — Associate Findings With the Reviewed Commit SHA
+
+The signed webhook already contains `pull_request.head.sha`. A commit SHA is the identifier of a particular Git commit, so each review must identify the version of the code it evaluated. `backend/review_models.py` adds `CommitReviewResult`, which wraps the validated `ReviewResult` with the 40-character commit SHA. This separate Pydantic model is used by the backend and leaves the existing Gemini response schema focused on findings.
+
+`backend/main.py` now schedules authorized reviews using the PR identity and signed event SHA before performing any outbound GitHub request. The acknowledgment includes `comment_status: "scheduled"` and `head_sha`; the changed-file count arrives in the review comment. This keeps additional commit verification requests out of GitHub's webhook delivery deadline. An authorized payload with a token but missing a head SHA receives `skipped_missing_head`. The existing count-only workflow still retrieves and reports its changed-file count synchronously.
+
+`backend/pr_review.py` uses `is_current_head()` to retrieve PR details and compare the current head with the expected SHA before fetching changed files, after fetching them, and immediately before summary publication. The background process stops when the SHA differs or the current head cannot be verified. Each inline comment gets another head check and targets the commit SHA with GitHub's review API. A completed summary includes `Reviewed commit` and a failed AI review identifies its `Attempted commit` if that commit is still current. The manual snippet review continues to use `ReviewResult` independently of GitHub publication. Review association is in memory until persistence is implemented on Day 7. Head checks and publication are separate API calls, so a new commit can arrive between the final check and publishing. Explicit commit identification and GitHub's inline commit target preserve the version context in that situation. The head checks cover ordinary changes to the PR head; they are not an atomic lock on the PR diff.
+
+No dependencies were added. Automated tests check valid commit association without changing Gemini's response schema, invalid SHA validation, older events, a head change during patch retrieval or AI review, a failed head lookup, a missing event SHA, and head changes between inline comments. The complete suite ran from `C:\Users\akash\Desktop\ReviewPilot\backend` with `.\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider` and reported `96 passed`. A read-only live GitHub check verified demo PR #1 head `3c05d36` before and after retrieving its single changed file and rejected a deliberately mismatched SHA. The user can restart the server and redeliver the latest current-head event or push a new controlled change to verify the reviewed commit shown in the live comment. User confirmation remains pending.
+
+The user confirmed proceeding to the remaining Day 3 steps based on the automated tests and read-only live commit verification.
+
+## Step 3.15 — Test AI Integration Using Mocked Responses
+
+The existing tests independently verify the Gemini service and webhook processing. Seven integration cases added to `backend/tests/test_webhooks.py` exercise the full signed webhook with the real ReviewPilot logic and replace only the external dependencies. `httpx.MockTransport` intercepts requests to GitHub, returns simulated PR details and code patches, and records attempts to publish comments. `MagicMock` replaces the Gemini client factory, and `AsyncMock` replaces its asynchronous interaction method. Python's `SimpleNamespace` supplies a small response object containing the `output_text` attribute expected by the service. The tests run the real `review_code()` function, including structured response validation, and check the request's schema, sanitized patch, model, and `store=False` setting. They verify the generated summary and inline comment, exact commit and line information, and async client cleanup.
+
+The other cases exercise an empty findings list, malformed JSON, invalid finding objects, missing response text, a provider timeout and a stale event. A failed provider response must produce an honest failure summary without an inline comment or sensitive response details. An outdated commit must avoid the Gemini call entirely. These tests provide repeatable coverage even when GitHub or the AI provider is unavailable. A mock validates how our code handles expected and unexpected responses; live testing remains necessary to verify the external service itself.
+
+No dependencies or application functionality changed in this step. From `C:\Users\akash\Desktop\ReviewPilot\backend` in PowerShell with the virtual environment active, run `python -m pytest -q` for the full suite, or `python -m pytest -q tests/test_webhooks.py` for the webhook and integration cases. Verification with `.\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider` reported `103 passed`. The suite makes no real GitHub or Gemini requests. The user requested completing the remaining Day 3 milestones.
+
+## Step 3.16 — Day 3 Documentation and Knowledge Review
+
+### Application flow
+
+1. GitHub sends a signed webhook when a PR is opened, synchronized or reopened. FastAPI validates its HMAC signature, repository and PR data.
+2. For an explicitly authorized repository with a GitHub token and signed head SHA, the webhook acknowledges the event and schedules a background review.
+3. The task verifies the current PR head, fetches all changed-file pages, verifies the head again, and prepares text patches using basic sensitive information filtering and redaction.
+4. The Google GenAI SDK sends each sanitized patch and the review instructions to Gemini with a Pydantic-generated JSON schema. The service validates the JSON into `ReviewResult` findings.
+5. Each finding has a category, severity, explanation, suggestion, filename and patch line number. The backend associates results with the reviewed commit SHA, checks the head again and creates a Markdown review summary.
+6. The task maps eligible patch lines to the new file coordinates, verifies the originating file and current head, and publishes inline comments using the GitHub review comments endpoint. The review summary includes all findings and the exact reviewed commit.
+
+### Concepts and verification
+
+Day 3 introduced LLM prompts, external API configuration, Google GenAI, asynchronous context managers, structured JSON responses, Pydantic enums, model validation, regular expressions for basic sanitization, FastAPI background tasks, unified diff hunk parsing and commit-specific review checks. The only new runtime dependency was `google-genai==3.12.0`. The README includes environment setup, automatic and manual review usage, and automated test commands.
+
+The Day 3 completion criteria were demonstrated on the public demo PR: the user confirmed automatic AI review summary and inline comments, and a real finding identified an incorrectly subtracted dice modifier with a specific correction. The live structured response path was verified with Flash-Lite after Helium returned availability errors. The complete backend suite now has 103 passing tests. A current-head check reduces stale review publication, and each published finding is associated with a particular commit. The automatic development review is currently limited to controlled, authorized demo code with preliminary redaction; comprehensive secret scanning, persistent review history and duplicate prevention remain scheduled for later days.
+
+### Knowledge review and independent exercise
+
+The five interview questions cover request lifecycle and background tasks, Pydantic validation, mocking external dependencies, mapping patch lines to file lines and the purpose of commit SHA checks. The independent exercise is to use `ReviewResult` to validate a small synthetic finding and print its severity and suggestion. User participation or explicit deferral is pending. Day 4 will add deterministic security and secret scanning before AI analysis, beginning with a conceptual walkthrough and tool comparison.
 
 # Day 4 — Security and Static Analysis
 

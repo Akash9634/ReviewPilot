@@ -92,7 +92,7 @@ ReviewPilot aims to consolidate their findings into a unified Pull Request quali
 | Database migrations | Alembic |
 | UI automation | Python Playwright |
 | Testing framework | Pytest |
-| AI integration | Gemini API or OpenAI API |
+| AI integration | Gemini API |
 | Security analysis | Semgrep |
 | Secret scanning | Gitleaks |
 | Dependency scanning | OSV-Scanner |
@@ -105,7 +105,7 @@ The technology stack may evolve during implementation.
 
 ## Planned Architecture
 
-The working Day 2 integration receives signed GitHub pull request events through a VS Code tunnel, fetches the changed files for supported actions, and publishes a short summary comment using the configured GitHub token. The backend tests cover this workflow with mocked GitHub responses.
+The working integration receives signed GitHub pull request events through a VS Code tunnel, fetches changed files for supported actions, and publishes a summary comment using the configured GitHub token. For repositories explicitly authorized for AI review, FastAPI schedules a background task to analyse sanitized patches and publish a classified AI review summary. The backend tests cover this workflow with mocked GitHub and Gemini responses.
 
 Developer creates or updates a Pull Request.
 
@@ -191,7 +191,7 @@ python -m pip show fastapi uvicorn httpx
 python -m pip check
 ```
 
-The `-r` flag tells pip to read the pinned versions from `backend/requirements.txt`, including HTTPX for outbound GitHub API requests. The package locations should be inside `backend\.venv\Lib\site-packages`, and the final command should report `No broken requirements found.`
+The `-r` flag tells pip to read the pinned versions from `backend/requirements.txt`, including HTTPX for outbound GitHub API requests and Google GenAI for Gemini requests. The package locations should be inside `backend\.venv\Lib\site-packages`, and the final command should report `No broken requirements found.`
 
 ### Other Components
 
@@ -206,6 +206,46 @@ The root `.env.example` documents settings for the GitHub integration. The outbo
 Use `.env.example` as a reference for creating a local `.env` in the project root. Keep real credentials out of tracked files. Uvicorn can load the root file through its `--env-file` option using the installed `python-dotenv` dependency.
 
 The GitHub client module also provides async functions to fetch PR details and changed files by repository and PR number. See the [Step 2.9 verification instructions](docs/LEARNING.md#step-29--fetch-pr-details-and-changed-files).
+
+### Gemini Environment Variable
+
+Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/apikey) and set `GEMINI_API_KEY` in the root `.env` file. The template contains a placeholder. Uvicorn's existing environment loading configuration makes the key available to the backend code.
+
+The AI review service in `backend/ai_review.py` uses the `GEMINI_MODEL` setting, which defaults to `gemini-helium`. The service accepts a standalone code snippet and an optional file name, requests JSON matching the schema in `backend/review_models.py`, and validates the response into a `ReviewResult`.
+
+### Manual AI Review of PR Changes
+
+`backend/pr_review.py` prepares code patches from an explicitly authorized repository and applies basic sanitization before AI review. The `AI_REVIEW_REPOSITORIES` setting is a comma-separated list of GitHub repository names in `owner/repository` format. An empty setting denies all repositories. For the public demo, add `AI_REVIEW_REPOSITORIES=Akash9634/ReviewPilot-Demo-App` to the root `.env` when authorizing its code for Gemini analysis.
+
+From `backend` in PowerShell with the virtual environment active, start the Python interactive interpreter with `python`. Then enter:
+
+```python
+import asyncio
+from dotenv import load_dotenv
+from pr_review import prepare_pull_request, review_prepared_patches
+
+load_dotenv("../.env")
+patches = asyncio.run(prepare_pull_request("Akash9634", "ReviewPilot-Demo-App", 1))
+```
+
+Inspect the prepared patches locally before submitting them manually. For the controlled public demo, `print(patches)` displays the sanitized content. Basic pattern matching redacts common credential assignments, token formats, authentication headers and URL credentials. Sensitive filenames and private key blocks are omitted. This preliminary sanitizer cannot detect all secrets or confidential business data. Automatic AI review is intended for controlled, authorized demo code at this stage, and changes should be inspected before pushing them. Comprehensive scanning will be integrated on Day 4.
+
+After checking that the prepared snapshot is suitable for Gemini, enter:
+
+```python
+result = asyncio.run(review_prepared_patches("Akash9634/ReviewPilot-Demo-App", patches))
+print(result.model_dump_json(indent=2))
+```
+
+The result is a validated findings list. Line numbers refer to the submitted patch text at this stage.
+
+### Automatic PR Review Summary
+
+To test automatic AI review on the public demo repository, configure the root `.env` with `AI_REVIEW_REPOSITORIES=Akash9634/ReviewPilot-Demo-App` and `GEMINI_MODEL=gemini-3.5-flash-lite`. The Flash-Lite model returned a successful structured response during Step 3.9. Keep the GitHub token, webhook secret and Gemini key configured. The repository allowlist also enables automatic analysis for supported signed webhook deliveries.
+
+From the `backend` directory in PowerShell with the virtual environment active, stop and restart the running server using `python -m uvicorn main:app --host 127.0.0.1 --port 8000 --env-file ../.env`. Keep the VS Code port forward active. Push a controlled change with a potential bug to the existing demo PR branch. The resulting `synchronize` event should return HTTP 200 with `comment_status: "scheduled"` and `head_sha`. Check the PR conversation for a **ReviewPilot AI Review** comment containing the reviewed commit SHA, changed and reviewed file counts, severity totals, potential findings and suggested improvements. The comment arrives after Gemini returns. An unavailable AI service produces a failure summary for the attempted commit if the head is still current, while a successful empty review reports no findings. Repositories outside the allowlist continue to receive the count-only comment.
+
+Background tasks run in the server process and the AI review has a 120-second deadline. Keep the server running until the summary is published. All authorized review processing, including GitHub requests, runs after the acknowledgment. The task checks the PR head before and after retrieving changes and again before publishing. If the expected head cannot be verified or has changed, the task skips publishing its results. The background task maps valid added lines to actual new file line numbers and verifies the source filename before publishing inline review comments against the reviewed commit SHA. It checks the current head before every inline comment. In the PR, open **Files changed** to see these comments. Findings without a valid added-line location remain in the summary. The head checks and comment publication use separate API calls, so a new commit may still arrive between a check and a publish request. Each posted review explicitly identifies its commit. Persistent review history and duplicate prevention will be introduced later.
 
 ## Running the Application
 
@@ -222,7 +262,7 @@ python -m uvicorn main:app --host 127.0.0.1 --port 8000
 | `GET /` | `{"message": "ReviewPilot API"}` |
 | `GET /health` | `{"status": "ok"}` |
 | `POST /reviews/validate` | Returns the validated request with HTTP `200`, or field-level validation errors with HTTP `422`. |
-| `POST /webhooks/github` | Verifies the signature, fetches changed files for supported PR actions, and publishes a summary comment when a GitHub token is configured. Acknowledges pings and ignores unrelated events. |
+| `POST /webhooks/github` | Verifies the signature for supported PR actions. With a GitHub token, authorized repositories receive a scheduled commit-specific AI review, and other repositories receive a count-only comment. Acknowledges pings and ignores unrelated events. |
 
 Press `Ctrl+C` in the server terminal to stop Uvicorn.
 
@@ -246,7 +286,7 @@ With the backend running, use VS Code's Ports view to forward port 8000, set the
 
 For publishing comments, configure a fine-grained personal access token restricted to the demo repository with **Pull requests → Read and write** permission. Add it as `GITHUB_TOKEN` in the root `.env` and restart Uvicorn so it loads the updated configuration.
 
-Push a change to a branch with an open PR or redeliver an existing PR event and check **Recent Deliveries**. For supported actions, the endpoint returns a successful acknowledgment containing the PR number, `changed_file_count`, and the status of comment publishing. With a valid token, the response includes `comment_status: "published"` and a `comment_id`. Check the PR conversation for the summary comment. Keep VS Code and the backend running during the test.
+Push a change to a branch with an open PR or redeliver an existing PR event and check **Recent Deliveries**. For supported actions, the endpoint returns a successful acknowledgment containing the PR number and the status of comment publishing. A count-only comment returns `changed_file_count`, `comment_status: "published"` and a `comment_id`. An authorized AI review returns `comment_status: "scheduled"` and `head_sha`; file retrieval and summary publication take place in the background. A signed event without a head SHA returns `comment_status: "skipped_missing_head"` for an authorized review with a token. Check the PR conversation for the resulting comment. Keep VS Code and the backend running during the test.
 
 ## Running Automated Tests
 
@@ -269,7 +309,7 @@ In PowerShell with `backend/.venv` active, switch to the `backend` directory and
 python -m pytest -q
 ```
 
-`-q` shows a short result summary. The Day 2 suite reported `32 passed`. The tests use FastAPI's `TestClient` to exercise the app in the test process without starting Uvicorn, and HTTPX's `MockTransport` to simulate GitHub API responses.
+`-q` shows a short result summary. The Day 3 suite reported `103 passed`. The tests use FastAPI's `TestClient` to exercise the app in the test process without starting Uvicorn, HTTPX's `MockTransport` to simulate GitHub API responses, and `unittest.mock.AsyncMock` to simulate Gemini SDK responses. The integration tests exercise the actual authorization, sanitization, structured response validation, commit checks, line mapping and summary and inline comment publication logic without sending requests to external services.
 
 ## Security Considerations
 

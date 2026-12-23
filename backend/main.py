@@ -4,7 +4,7 @@ import json
 import os
 
 import httpx
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field, ValidationError
 
 from github_client import (
@@ -12,6 +12,7 @@ from github_client import (
     fetch_pull_request_files,
     publish_pull_request_comment,
 )
+from pr_review import is_authorized_repository, review_and_publish_summary
 
 app = FastAPI()
 
@@ -25,10 +26,19 @@ class WebhookRepository(BaseModel):
     full_name: str = Field(pattern=r"^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$")
 
 
+class WebhookHead(BaseModel):
+    sha: str = Field(pattern=r"^[0-9a-fA-F]{40}$")
+
+
+class WebhookPullRequest(BaseModel):
+    head: WebhookHead | None = None
+
+
 class PullRequestWebhook(BaseModel):
     action: str = Field(min_length=1)
     number: int = Field(gt=0, strict=True)
     repository: WebhookRepository
+    pull_request: WebhookPullRequest | None = None
 
 
 @app.get("/")
@@ -64,6 +74,7 @@ def verify_github_signature(body: bytes, signature: str | None) -> None:
 @app.post("/webhooks/github")
 async def receive_github_webhook(
     request: Request,
+    background_tasks: BackgroundTasks,
     github_event: str = Header(alias="X-GitHub-Event", min_length=1),
     signature: str | None = Header(default=None, alias="X-Hub-Signature-256"),
 ) -> dict[str, str | int]:
@@ -106,6 +117,16 @@ async def receive_github_webhook(
         raise HTTPException(status_code=422, detail="Invalid pull request repository")
 
     async with create_github_client() as github_client:
+        if is_authorized_repository(event.repository.full_name) and "Authorization" in github_client.headers:
+            head = event.pull_request.head if event.pull_request else None
+            if head is None:
+                result["comment_status"] = "skipped_missing_head"
+                return result
+            result["head_sha"] = head.sha
+            background_tasks.add_task(review_and_publish_summary, owner, repo, event.number, head.sha)
+            result["comment_status"] = "scheduled"
+            return result
+
         try:
             changed_files = await fetch_pull_request_files(
                 github_client, owner, repo, event.number
