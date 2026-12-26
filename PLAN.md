@@ -6,10 +6,10 @@ Build an AI-powered Pull Request Review, Security Analysis and Automated Quality
 
 ## Current Progress
 
-- Current day: Day 3
-- Current step: 3.16 — Update documentation and complete knowledge review
+- Current day: Day 6
+- Current step: 6.3 — Create the first GitHub Actions workflow
 - Project status: In progress
-- Last verified milestone: 3.15 — Test AI integration using mocked responses
+- Last verified milestone: 6.2 — Understand workflows, jobs, steps and runners
 
 Follow AGENTS.md throughout development.
 
@@ -107,7 +107,7 @@ Analyse PR code changes and generate meaningful review suggestions.
 - [x] 3.13 Publish inline comments on valid changed lines.
 - [x] 3.14 Associate findings with the reviewed commit SHA.
 - [x] 3.15 Test AI integration using mocked responses.
-- [ ] 3.16 Update documentation and complete knowledge review.
+- [x] 3.16 Update documentation and complete knowledge review. Independent exercise deferred at the user's request.
 
 ## Completion Criteria
 
@@ -125,25 +125,25 @@ Detect security vulnerabilities and confidential information exposure using inde
 
 ### Tasks
 
-- [ ] 4.1 Understand SAST, secret scanning and dependency scanning.
-- [ ] 4.2 Install and understand Semgrep.
-- [ ] 4.3 Run Semgrep against controlled sample code.
-- [ ] 4.4 Integrate Semgrep scan results.
-- [ ] 4.5 Install and understand Gitleaks.
-- [ ] 4.6 Scan for dummy hardcoded credentials.
-- [ ] 4.7 Redact detected sensitive information.
-- [ ] 4.8 Ensure secret scanning precedes external AI analysis.
-- [ ] 4.9 Implement a common finding model.
-- [ ] 4.10 Combine security and AI review results.
-- [ ] 4.11 Implement basic finding deduplication.
-- [ ] 4.12 Publish consolidated PR reports.
-- [ ] 4.13 Test security scanning functionality.
-- [ ] 4.14 Update documentation and complete knowledge review.
+- [x] 4.1 Understand SAST, secret scanning and dependency scanning.
+- [x] 4.2 Install and understand Semgrep.
+- [x] 4.3 Run Semgrep against controlled sample code.
+- [x] 4.4 Integrate Semgrep scan results.
+- [x] 4.5 Install and understand Gitleaks.
+- [x] 4.6 Scan for dummy hardcoded credentials.
+- [x] 4.7 Redact detected sensitive information.
+- [x] 4.8 Ensure secret scanning precedes external AI analysis.
+- [x] 4.9 Implement a common finding model.
+- [x] 4.10 Combine security and AI review results.
+- [x] 4.11 Implement basic finding deduplication.
+- [x] 4.12 Publish consolidated PR reports.
+- [x] 4.13 Test security scanning functionality.
+- [x] 4.14 Update documentation and complete knowledge review. The user approved closing Day 4 and deferred the knowledge review and independent exercise.
 
 ### Optional Tasks
 
-- [ ] Integrate OSV-Scanner for dependency vulnerabilities.
-- [ ] Integrate Ruff for Python code quality.
+- [x] Integrate OSV-Scanner for dependency vulnerabilities.
+- [x] Integrate Ruff for Python code quality.
 
 ## Completion Criteria
 
@@ -153,6 +153,8 @@ ReviewPilot detects supported security issues and exposed dummy credentials and 
 
 # Day 5 — Playwright and API Automation
 
+The user approved moving to Day 6 with the demo app and API smoke tests verified. The unfinished Day 5 steps stay open. The Playwright runtime and browser artifacts still need verification before the Day 6 browser workflow can be verified.
+
 ## Objective
 
 Write and execute real automated functional and regression tests.
@@ -160,22 +162,22 @@ Write and execute real automated functional and regression tests.
 ### Tasks
 
 - [ ] 5.1 Understand unit, integration, API, UI and regression testing.
-- [ ] 5.2 Extend ReviewPilot-Demo-App into a small task management application.
-- [ ] 5.3 Implement minimal login, task creation, filtering and API functionality.
+- [x] 5.2 Extend ReviewPilot-Demo-App into a small task management application.
+- [x] 5.3 Implement minimal login, task creation, filtering and API functionality.
 - [ ] 5.4 Create the demo application's testing environment.
 - [ ] 5.5 Install Python Playwright and Pytest dependencies.
 - [ ] 5.6 Install Playwright browser binaries.
 - [ ] 5.7 Understand browser, context and page objects.
-- [ ] 5.8 Write the first browser automation test.
+- [ ] 5.8 Write the first browser automation test. Smoke test written, Playwright execution pending.
 - [ ] 5.9 Learn locators, assertions and automatic waiting.
 - [ ] 5.10 Implement positive and negative UI tests.
 - [ ] 5.11 Introduce Pytest fixtures.
 - [ ] 5.12 Introduce Page Object Model.
 - [ ] 5.13 Introduce conftest.py and pytest.ini.
 - [ ] 5.14 Implement parameterized tests.
-- [ ] 5.15 Implement API automation tests using HTTPX or Requests.
+- [x] 5.15 Implement API automation tests using HTTPX or Requests.
 - [ ] 5.16 Capture screenshots and traces for failed UI tests.
-- [ ] 5.17 Generate machine-readable test reports.
+- [ ] 5.17 Generate machine-readable test reports. API JUnit XML verified, UI JUnit XML pending.
 - [ ] 5.18 Update documentation and complete knowledge review.
 
 ## Completion Criteria
@@ -192,9 +194,9 @@ Integrate automated testing into the Pull Request review lifecycle.
 
 ### Tasks
 
-- [ ] 6.1 Understand CI/CD and GitHub Actions.
-- [ ] 6.2 Understand workflows, jobs, steps and runners.
-- [ ] 6.3 Create the first GitHub Actions workflow.
+- [x] 6.1 Understand CI/CD and GitHub Actions.
+- [x] 6.2 Understand workflows, jobs, steps and runners.
+- [ ] 6.3 Create the first GitHub Actions workflow. Workflow added and validated locally. First GitHub Actions run awaits the user's push.
 - [ ] 6.4 Configure the demo repository's PR workflow.
 - [ ] 6.5 Checkout the correct PR code.
 - [ ] 6.6 Install dependencies in the CI environment.
@@ -353,3 +355,25 @@ Record unresolved development issues here.
 - 2026-12-23 — Step 3.14 confirmed based on passing automated tests and live read-only GitHub commit checks. The user authorized completing the remaining Day 3 steps.
 - 2026-12-23 — Step 3.15 verified. Seven additional integration cases exercise the signed webhook through the real application logic with GitHub MockTransport and mocked Gemini SDK responses, covering successful structured findings, empty results, malformed responses, timeouts and stale events. The complete suite reported 103 passing tests.
 - 2026-12-23 — Step 3.16 documentation updated. The Day 3 knowledge review and independent coding exercise await user participation or confirmation.
+- Step 3.16 closed after the five-topic knowledge review. The user confirmed moving on to Day 4 and deferred the independent Python exercise.
+- Step 4.1 verified with a knowledge check on SAST, secret scanning, dependency scanning, and checking patches for credentials before sending them to Gemini.
+- Step 4.2 verified. The standalone Windows CLI reported Semgrep 1.190.0 from the repository-root virtual environment.
+- Step 4.3 verified. Semgrep returned one finding on the line that would log an API key in a synthetic Python sample. The status-only log call had no finding, and the scan reported no errors.
+- Step 4.4 verified. The backend parsed the real Semgrep report into one typed finding on line 4. Eight parser cases and all 111 backend tests passed.
+- Step 4.5 verified. The user installed Gitleaks with Winget, and the installed Windows executable reported version 8.30.1.
+- Step 4.6 verified. Gitleaks found one synthetic API key on line 2, masked it in the JSON and terminal output, and reported zero findings for the clean sample.
+- Step 4.7 verified. A masked Gitleaks report was used to redact a synthetic patch while preserving its line mapping. Ten redaction cases and all 121 backend tests passed.
+- Step 4.8 verified. Real Gitleaks scans redacted a synthetic snippet and patch before a mocked Gemini request, and missing Gitleaks prevented client creation. All 134 backend tests passed.
+- Step 4.9 verified. Sample findings from Gemini, Semgrep and Gitleaks validated against the common model. Gemini's response schema matched the committed schema, and all 145 backend tests passed.
+- Step 4.10 verified. A local example combined Gemini, Semgrep and Gitleaks findings while preserving their origins and line types. Ten combiner cases and all 155 backend tests passed.
+- Step 4.11 verified. The combiner now removes exact repeated findings in first-seen order. Nine new deduplication cases and all 164 backend tests passed.
+- Step 4.12 verified. Real Gitleaks and Semgrep results appeared in one deduplicated report with mocked Gemini and GitHub. Failure and stale-head cases passed, and the full backend suite reported 169 passing tests.
+- Step 4.13 verified. Four new regression cases cover partial secret scanning, unsafe redaction locations and Semgrep filename mapping. All 173 backend tests passed. A signed local webhook also produced a three-tool report with real scanners and mocked GitHub and Gemini. The user plans to verify the live demo PR after Day 4.
+- The user confirmed that the live ReviewPilot workflow worked after pushing a commit to the demo PR. The Day 4 walkthrough is documented, and the knowledge review remains open.
+- Optional OSV-Scanner task verified. The local dependency check scanned both backend requirements files with OSV-Scanner 2.8.1 and returned exit code 0. A separate check confirmed that the script propagates finding and failure exit codes.
+- Optional Ruff task verified. Ruff 0.17.8 passed the backend check and flagged a synthetic unused import. All 173 backend tests passed, and OSV found no known issues among the nine declared packages after adding Ruff.
+- Step 4.14 closed at the user's request after documentation and live demo verification. The knowledge review and exercise were deferred. The next step is 5.1.
+- The demo task app was verified in Chrome, and all five live HTTPX API tests passed with a JUnit report. A Playwright smoke test exists. The user approved moving to Day 6 before Playwright runtime verification and the remaining Day 5 walkthroughs.
+- Step 6.1 verified. The user explained that GitHub Actions runs the demo tests and ReviewPilot adds their results to the PR report.
+- Step 6.2 verified. The user identified the Pytest command as a step in the backend test job. The walkthrough covered the workflow trigger and the runner that executes the steps.
+- Step 6.3 implemented locally. ReviewPilot's Backend CI runs on pushes to `main` or `master` and on PRs targeting either branch. YAML validation and all 173 backend tests passed. Hosted verification is pending.

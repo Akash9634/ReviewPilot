@@ -1,9 +1,11 @@
+import asyncio
 import json
 import os
 
 from google import genai
 from pydantic import ValidationError
 
+from gitleaks_scan import scan_and_redact_code
 from review_models import ReviewResult
 
 
@@ -44,7 +46,7 @@ empty findings list. Avoid inventing issues or claiming that a bug is verified.
 """.strip()
 
 
-async def review_code(code: str, *, file: str = "snippet.py") -> ReviewResult:
+async def review_code(code: str, *, file: str = "snippet.py", is_patch: bool = False) -> ReviewResult:
     if not code.strip():
         raise ValueError("Code to review cannot be empty")
     if not file.strip():
@@ -55,12 +57,13 @@ async def review_code(code: str, *, file: str = "snippet.py") -> ReviewResult:
         raise ValueError("Gemini API key is not configured")
 
     model = os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_MODEL
+    redacted_code = await asyncio.to_thread(scan_and_redact_code, code, is_patch=is_patch)
 
     async with genai.Client(api_key=api_key).aio as client:
         response = await client.interactions.create(
             model=model,
             system_instruction=REVIEW_INSTRUCTIONS,
-            input=json.dumps({"file": file, "code": code}),
+            input=json.dumps({"file": file, "code": redacted_code}),
             store=False,
             generation_config={"max_output_tokens": 1024},
             response_format={

@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 
 from ai_review import review_code
+from combined_review import combine_pr_findings
 from github_client import (
     create_github_client,
     fetch_pull_request,
@@ -17,7 +18,15 @@ from github_client import (
     publish_inline_review_comment,
     publish_pull_request_comment,
 )
-from review_models import CommitReviewResult, FindingSeverity, ReviewFinding, ReviewResult
+from pr_security import ScanStatus, scan_pr_patches, scan_pr_python_files
+from review_models import (
+    CommonFinding,
+    CommitReviewResult,
+    FindingSeverity,
+    FindingSource,
+    ReviewFinding,
+    ReviewResult,
+)
 
 
 SECRET_ASSIGNMENT = re.compile(
@@ -33,6 +42,7 @@ AUTH_HEADER = re.compile(r"(?i)\b(Bearer|Basic)[ \t]+[A-Za-z0-9._~+/=-]+")
 URL_CREDENTIALS = re.compile(r"(://)[^\s/@]+:[^\s/@]+@")
 PRIVATE_KEY = re.compile(r"-----(?:BEGIN|END) [A-Z ]*PRIVATE KEY-----")
 HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: .*)?$")
+MAX_REPORT_FINDINGS = 30
 logger = logging.getLogger(__name__)
 
 
@@ -54,16 +64,20 @@ def redact_assignment(match: re.Match[str]) -> str:
     return f"{prefix}[REDACTED]"
 
 
-def sanitize_patch(file: str, patch: str) -> str | None:
+def _omit_patch(file: str, patch: str) -> bool:
     path = PurePosixPath(file)
     filename = path.name.lower()
-    if (
+    return (
         filename.startswith(".env")
         or filename in {"id_rsa", "id_ed25519", "credentials", "credentials.json", ".npmrc", ".pypirc"}
         or path.suffix.lower() in {".pem", ".key", ".p12", ".pfx"}
-        or KNOWN_TOKEN.search(file)
-        or PRIVATE_KEY.search(patch)
-    ):
+        or KNOWN_TOKEN.search(file) is not None
+        or PRIVATE_KEY.search(patch) is not None
+    )
+
+
+def sanitize_patch(file: str, patch: str) -> str | None:
+    if _omit_patch(file, patch):
         return None
 
     patch = SECRET_ASSIGNMENT.sub(redact_assignment, patch)
@@ -72,7 +86,9 @@ def sanitize_patch(file: str, patch: str) -> str | None:
     return URL_CREDENTIALS.sub(r"\1[REDACTED]@", patch)
 
 
-def prepare_changed_files(changed_files: list[dict[str, Any]]) -> list[tuple[str, str]]:
+def prepare_changed_files(
+    changed_files: list[dict[str, Any]], *, scanned_patches: dict[str, str] | None = None,
+) -> list[tuple[str, str]]:
     patches = []
     for changed_file in changed_files:
         file = changed_file.get("filename")
@@ -83,6 +99,11 @@ def prepare_changed_files(changed_files: list[dict[str, Any]]) -> list[tuple[str
             continue
         if changed_file.get("status") == "removed":
             continue
+
+        if scanned_patches is not None:
+            if file not in scanned_patches or _omit_patch(file, patch):
+                continue
+            patch = scanned_patches[file]
 
         sanitized = sanitize_patch(file, patch)
         if sanitized is not None:
@@ -110,7 +131,7 @@ async def review_patch_findings(
         sanitized = sanitize_patch(file, patch)
         if sanitized is None or not sanitized.strip():
             continue
-        result = await review_code(sanitized, file=file)
+        result = await review_code(sanitized, file=file, is_patch=True)
         findings.extend((file, finding) for finding in result.findings)
 
     return findings
@@ -230,44 +251,61 @@ async def is_current_head(
 
 
 def format_review_summary(
-    result: ReviewResult, changed_count: int, reviewed_count: int, *, commit_sha: str | None = None
+    findings: list[CommonFinding], *, head_sha: str, changed_count: int, reviewed_count: int,
+    ai_status: ScanStatus, semgrep_status: ScanStatus, gitleaks_status: ScanStatus,
 ) -> str:
     lines = [
-        "## ReviewPilot AI Review",
+        "## ReviewPilot PR Report",
         "",
-    ]
-    if commit_sha:
-        lines.extend([f"Reviewed commit: `{commit_sha}`", ""])
-    lines.extend([
+        f"Reviewed commit: `{head_sha}`",
+        "",
         f"Changed files detected: **{changed_count}**.",
         f"Reviewable files analysed: **{reviewed_count}**.",
         "",
+        f"- Gemini: **{ai_status}**",
+        f"- Semgrep: **{semgrep_status}**",
+        f"- Gitleaks: **{gitleaks_status}**",
+        "",
         "AI-generated findings are potential issues and require developer review.",
-    ])
-    if not reviewed_count:
+    ]
+    if ai_status == "failed":
+        lines.extend(["", "AI review could not be completed."])
+    elif ai_status == "skipped":
         lines.extend(["", "No reviewable code patches were available."])
-        return "\n".join(lines)
-
-    counts = Counter(finding.severity for finding in result.findings)
-    lines.extend(["", f"**Potential findings: {len(result.findings)}**", ""])
-    for severity in reversed(FindingSeverity):
-        lines.append(f"- {severity.value.capitalize()}: {counts[severity]}")
-
-    if not result.findings:
+    elif not any(finding.source is FindingSource.GEMINI for finding in findings):
         lines.extend(["", "Gemini reported no findings in the reviewed patches."])
 
-    for finding in sorted(
-        result.findings, key=lambda item: list(FindingSeverity).index(item.severity), reverse=True
-    ):
+    counts = Counter(finding.severity for finding in findings)
+    lines.extend(["", f"**Potential findings: {len(findings)}**", ""])
+    for severity in reversed(FindingSeverity):
+        lines.append(f"- {severity.value.capitalize()}: {counts[severity]}")
+    if counts[None]:
+        lines.append(f"- Unrated: {counts[None]}")
+
+    source_labels = {
+        FindingSource.GEMINI: "Gemini",
+        FindingSource.SEMGREP: "Semgrep",
+        FindingSource.GITLEAKS: "Gitleaks",
+    }
+    severity_order = {severity: index for index, severity in enumerate(FindingSeverity, start=1)}
+    ordered = sorted(findings, key=lambda item: severity_order.get(item.severity, 0), reverse=True)
+
+    for finding in ordered[:MAX_REPORT_FINDINGS]:
+        severity = finding.severity.value.capitalize() if finding.severity else "Unrated"
         lines.extend([
             "",
-            f"### {finding.severity.value.capitalize()} · {finding.category.value}",
-            f"File: {format_report_text(finding.file)} (patch line {finding.line})",
+            f"### {source_labels[finding.source]} · {severity} · {finding.category.value}",
+            f"File: {format_report_text(finding.file)[:300]} ({finding.line_type.value} line {finding.line})",
             "",
-            format_report_text(finding.message),
-            "",
-            f"**Suggested improvement:** {format_report_text(finding.suggestion)}",
+            format_report_text(finding.message)[:400],
         ])
+        if finding.rule_id:
+            lines.append(f"Rule: {format_report_text(finding.rule_id)[:120]}")
+        if finding.suggestion:
+            lines.extend(["", f"**Suggested improvement:** {format_report_text(finding.suggestion)[:400]}"])
+
+    if len(ordered) > MAX_REPORT_FINDINGS:
+        lines.extend(["", f"Showing {MAX_REPORT_FINDINGS} of {len(ordered)} findings."])
 
     return "\n".join(lines)
 
@@ -290,35 +328,38 @@ async def review_and_publish_summary(
             if not await is_current_head(client, owner, repo, pull_number, head_sha):
                 return
 
-            patches = prepare_changed_files(changed_files)
-            inline_result = None
-            try:
-                findings = await asyncio.wait_for(review_patch_findings(repository, patches), timeout=120)
-                review = CommitReviewResult(
-                    commit_sha=head_sha,
-                    result=ReviewResult(findings=[finding for _, finding in findings]),
-                )
-                comment = format_review_summary(
-                    review.result, len(changed_files), len(patches), commit_sha=review.commit_sha,
-                )
-                inline_result = ReviewResult(
-                    findings=[finding for file, finding in findings if finding.file == file]
-                )
-            except Exception as error:
-                logger.warning("AI review failed (%s)", type(error).__name__)
-                comment = (
-                    "## ReviewPilot AI Review\n\n"
-                    f"Attempted commit: `{head_sha}`\n\n"
-                    f"Changed files detected: **{len(changed_files)}**.\n\n"
-                    "AI review could not be completed. No conclusion about code quality was reached."
-                )
+            patch_scan, (semgrep_findings, semgrep_status) = await asyncio.gather(
+                scan_pr_patches(changed_files),
+                scan_pr_python_files(client, owner, repo, changed_files),
+            )
+            patches = prepare_changed_files(changed_files, scanned_patches=patch_scan.redacted_patches)
+            ai_findings: list[tuple[str, ReviewFinding]] = []
+            ai_status: ScanStatus = "skipped"
+            if patches:
+                try:
+                    ai_findings = await asyncio.wait_for(review_patch_findings(repository, patches), timeout=120)
+                    ai_status = "completed"
+                except Exception as error:
+                    ai_status = "failed"
+                    logger.warning("AI review failed (%s)", type(error).__name__)
+
+            findings = combine_pr_findings(ai_findings, semgrep_findings, patch_scan.findings)
+            comment = format_review_summary(
+                findings, head_sha=head_sha, changed_count=len(changed_files),
+                reviewed_count=len(patches) if ai_status == "completed" else 0,
+                ai_status=ai_status, semgrep_status=semgrep_status, gitleaks_status=patch_scan.status,
+            )
 
             if not await is_current_head(client, owner, repo, pull_number, head_sha):
                 return
             await publish_pull_request_comment(client, owner, repo, pull_number, comment)
-            if inline_result is not None:
+            if ai_findings:
+                inline_review = CommitReviewResult(
+                    commit_sha=head_sha,
+                    result=ReviewResult(findings=[finding for file, finding in ai_findings if finding.file == file]),
+                )
                 await publish_inline_findings(
-                    client, owner, repo, pull_number, head_sha, patches, inline_result
+                    client, owner, repo, pull_number, inline_review.commit_sha, patches, inline_review.result,
                 )
     except Exception as error:
         logger.warning("AI review processing or publication failed (%s)", type(error).__name__)

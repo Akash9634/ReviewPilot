@@ -10,14 +10,21 @@ from fastapi.testclient import TestClient
 
 import main
 import pr_review
+import pr_security
 import ai_review
 from main import app, verify_github_signature
 from review_models import ReviewResult
+from secret_redaction import parse_gitleaks_locations
+from semgrep_results import parse_semgrep_results
 
 
 client = TestClient(app)
 TEST_SECRET = "reviewpilot-test-secret"
 TEST_HEAD = "a" * 40
+TEST_BLOB = "c" * 40
+SYNTHETIC_CREDENTIAL = "dummy-secret"
+TEST_PATCH = '@@ -10,2 +10,2 @@\n total = 0\n-password = "old"\n+password = "dummy-secret"'
+TEST_SOURCE = b'import logging\n\ndef report(api_key):\n    logging.info("API key %s", api_key)\n'
 
 
 @pytest.fixture(autouse=True)
@@ -27,8 +34,11 @@ def configure_secret(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def github_requests(monkeypatch):
+def github_requests(monkeypatch, request):
     requests = []
+    changed_file = {"filename": "dice_roller.py", "patch": TEST_PATCH}
+    if getattr(request, "param", False):
+        changed_file["sha"] = TEST_BLOB
 
     def handle_request(request: httpx.Request) -> httpx.Response:
         requests.append(request)
@@ -38,10 +48,10 @@ def github_requests(monkeypatch):
         if request.url.path.endswith("/pulls/1"):
             return httpx.Response(200, json={"head": {"sha": TEST_HEAD}})
 
-        return httpx.Response(200, json=[{
-            "filename": "dice_roller.py",
-            "patch": '@@ -10,2 +10,2 @@\n total = 0\n-password = "old"\n+password = "dummy-secret"',
-        }])
+        if request.url.path.endswith(f"/git/blobs/{TEST_BLOB}"):
+            return httpx.Response(200, content=TEST_SOURCE)
+
+        return httpx.Response(200, json=[changed_file])
 
     def create_mock_client():
         return httpx.AsyncClient(
@@ -52,6 +62,7 @@ def github_requests(monkeypatch):
 
     monkeypatch.setattr(main, "create_github_client", create_mock_client)
     monkeypatch.setattr(pr_review, "create_github_client", create_mock_client)
+    monkeypatch.setattr(pr_security, "scan_code_locations", lambda patch: [])
     return requests
 
 
@@ -61,6 +72,7 @@ def gemini_sdk(monkeypatch):
     async_client = client_factory.return_value.aio.__aenter__.return_value
     async_client.interactions.create = AsyncMock()
     monkeypatch.setattr(ai_review.genai, "Client", client_factory)
+    monkeypatch.setattr(ai_review, "scan_and_redact_code", lambda code, *, is_patch: code)
     monkeypatch.setenv("GEMINI_API_KEY", "test-api-key")
     monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     monkeypatch.setenv("AI_REVIEW_REPOSITORIES", "example/ReviewPilot-Demo-App")
@@ -134,6 +146,74 @@ def test_full_ai_review_pipeline_with_mocked_external_responses(gemini_sdk, gith
     assert "dummy-secret" not in inline["body"]
 
 
+@pytest.mark.parametrize("github_requests", [True], indirect=True)
+@pytest.mark.parametrize("failed_tool", [None, "gitleaks", "semgrep", "gemini"])
+def test_consolidated_report_includes_tool_status_and_safe_findings(
+    monkeypatch, gemini_sdk, github_requests, failed_tool,
+):
+    client_factory, create_interaction = gemini_sdk
+    create_interaction.return_value = SimpleNamespace(output_text=json.dumps({"findings": [{
+        "file": "dice_roller.py", "line": 4, "category": "bug", "severity": "low",
+        "message": "Check the fallback", "suggestion": "Supply a default value",
+    }]}))
+    if failed_tool == "gemini":
+        create_interaction.side_effect = RuntimeError("private provider error")
+
+    def scan_patch(patch):
+        assert SYNTHETIC_CREDENTIAL in patch
+        if failed_tool == "gitleaks":
+            raise RuntimeError("private scanner error")
+        return parse_gitleaks_locations(json.dumps([{
+            "File": "", "StartLine": 4, "EndLine": 4, "RuleID": "generic-api-key",
+            "Secret": SYNTHETIC_CREDENTIAL,
+        }]))
+
+    def scan_source(sources):
+        assert sources == {"dice_roller.py": TEST_SOURCE}
+        if failed_tool == "semgrep":
+            raise RuntimeError("private scanner error")
+        return parse_semgrep_results('''{"results":[{
+            "check_id":"avoid-api-key-logging", "path":"dice_roller.py", "start":{"line":4},
+            "extra":{"severity":"WARNING", "message":"Avoid logging API keys"}
+        }], "errors":[]}''')
+
+    monkeypatch.setattr(pr_security, "scan_code_locations", scan_patch)
+    monkeypatch.setattr(pr_security, "scan_python_sources", scan_source)
+
+    response = post_webhook("pull_request", {
+        "action": "opened", "number": 1,
+        "repository": {"full_name": "example/ReviewPilot-Demo-App"},
+        "pull_request": {"head": {"sha": TEST_HEAD}},
+    })
+
+    assert response.status_code == 200
+    blob_request, = [request for request in github_requests if "/git/blobs/" in request.url.path]
+    assert blob_request.url.path.endswith(f"/git/blobs/{TEST_BLOB}")
+    assert blob_request.headers["Accept"] == "application/vnd.github.raw+json"
+    summary_request, = [
+        request for request in github_requests
+        if request.method == "POST" and request.url.path.endswith("/issues/1/comments")
+    ]
+    report = json.loads(summary_request.content)["body"]
+    assert "## ReviewPilot PR Report" in report
+    assert f"Reviewed commit: `{TEST_HEAD}`" in report
+    assert SYNTHETIC_CREDENTIAL not in report
+    assert "private " not in report
+    assert f"- Gitleaks: **{'failed' if failed_tool == 'gitleaks' else 'completed'}**" in report
+    assert f"- Semgrep: **{'failed' if failed_tool == 'semgrep' else 'completed'}**" in report
+    assert ("generic-api-key" in report) == (failed_tool != "gitleaks")
+    assert ("avoid-api-key-logging" in report) == (failed_tool != "semgrep")
+    assert ("Check the fallback" in report) == (failed_tool not in {"gemini", "gitleaks"})
+    if failed_tool == "gitleaks":
+        assert "- Gemini: **skipped**" in report
+        client_factory.assert_not_called()
+    else:
+        assert f"- Gemini: **{'failed' if failed_tool == 'gemini' else 'completed'}**" in report
+        submitted = json.loads(create_interaction.call_args.kwargs["input"])["code"]
+        assert submitted.endswith("+[REDACTED]")
+        assert SYNTHETIC_CREDENTIAL not in submitted
+
+
 @pytest.mark.parametrize("output_text, expected_summary", [
     ('{"findings": []}', "Gemini reported no findings"),
     ("invalid JSON with dummy-sensitive-content", "AI review could not be completed"),
@@ -183,7 +263,7 @@ def test_full_ai_review_pipeline_handles_provider_timeout(gemini_sdk, github_req
     assert len(comments) == 1
     body = json.loads(comments[0].content)["body"]
     assert "AI review could not be completed" in body
-    assert f"Attempted commit: `{TEST_HEAD}`" in body
+    assert f"Reviewed commit: `{TEST_HEAD}`" in body
     assert "Provider request timed out" not in body
 
 
@@ -263,11 +343,12 @@ def test_authorized_webhook_reviews_sanitized_patch_and_publishes_summary(monkey
     review.assert_awaited_once_with(
         '@@ -10,2 +10,2 @@\n total = 0\n-password = "[REDACTED]"\n+password = "[REDACTED]"',
         file="dice_roller.py",
+        is_patch=True,
     )
     assert [request.method for request in github_requests] == ["GET", "GET", "GET", "GET", "POST", "GET", "POST"]
     assert github_requests[4].url.path == "/repos/example/ReviewPilot-Demo-App/issues/1/comments"
     body = json.loads(github_requests[4].content)["body"]
-    assert "ReviewPilot AI Review" in body
+    assert "ReviewPilot PR Report" in body
     assert f"Reviewed commit: `{TEST_HEAD}`" in body
     assert "Potential findings: 1" in body
     assert "High: 1" in body
@@ -309,7 +390,7 @@ def test_authorized_webhook_posts_inline_comment_for_valid_changed_line(monkeypa
     assert response.json()["comment_status"] == "scheduled"
     assert [request.method for request in github_requests] == ["GET", "GET", "GET", "GET", "POST", "GET", "POST"]
     summary = json.loads(github_requests[4].content)["body"]
-    assert "Potential findings: 6" in summary
+    assert "Potential findings: 5" in summary
     assert github_requests[-1].url.path == "/repos/example/ReviewPilot-Demo-App/pulls/1/comments"
     inline = json.loads(github_requests[-1].content)
     assert inline["commit_id"] == TEST_HEAD
@@ -419,7 +500,7 @@ def test_authorized_webhook_reports_failed_ai_review(monkeypatch, github_request
     assert response.json()["comment_status"] == "scheduled"
     body = json.loads(github_requests[-1].content)["body"]
     assert "AI review could not be completed" in body
-    assert f"Attempted commit: `{TEST_HEAD}`" in body
+    assert f"Reviewed commit: `{TEST_HEAD}`" in body
     assert "private details" not in body
     assert "no findings" not in body
 

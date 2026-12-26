@@ -1,8 +1,12 @@
 import os
+import re
 from typing import Any
 from urllib.parse import quote
 
 import httpx
+
+
+MAX_SOURCE_BYTES = 256 * 1024
 
 
 def create_github_client() -> httpx.AsyncClient:
@@ -46,6 +50,24 @@ async def fetch_pull_request_files(
             return files
 
         page += 1
+
+
+async def fetch_file_blob(
+    client: httpx.AsyncClient, owner: str, repo: str, blob_sha: str,
+) -> bytes:
+    if not re.fullmatch(r"[0-9a-fA-F]{40}", blob_sha):
+        raise ValueError("Invalid GitHub blob SHA")
+
+    path = f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/git/blobs/{blob_sha}"
+    contents = bytearray()
+    async with client.stream("GET", path, headers={"Accept": "application/vnd.github.raw+json"}) as response:
+        response.raise_for_status()
+        async for chunk in response.aiter_bytes(chunk_size=16 * 1024):
+            if len(contents) + len(chunk) > MAX_SOURCE_BYTES:
+                raise ValueError("GitHub source file exceeds the size limit")
+            contents.extend(chunk)
+
+    return bytes(contents)
 
 
 async def publish_pull_request_comment(

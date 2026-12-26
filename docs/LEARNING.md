@@ -567,7 +567,7 @@ Day 3 will use the changed-file patches already retrieved by the client as the i
 
 # Day 3 — AI-Powered Code Review
 
-Status: In progress.
+Status: Complete. Independent coding exercise deferred at the user's request.
 
 ## Step 3.1 — Understand LLM APIs and Structured Responses
 
@@ -761,19 +761,334 @@ The Day 3 completion criteria were demonstrated on the public demo PR: the user 
 
 ### Knowledge review and independent exercise
 
-The five interview questions cover request lifecycle and background tasks, Pydantic validation, mocking external dependencies, mapping patch lines to file lines and the purpose of commit SHA checks. The independent exercise is to use `ReviewResult` to validate a small synthetic finding and print its severity and suggestion. User participation or explicit deferral is pending. Day 4 will add deterministic security and secret scanning before AI analysis, beginning with a conceptual walkthrough and tool comparison.
+The knowledge review covered acknowledging a webhook before running the AI task, validating Gemini's response against `ReviewResult`, mocking external APIs for repeatable tests, and mapping added patch lines to new source file lines using the diff hunk header. It also covered how the review task discards results if the PR head changes and how a separate webhook schedules a review for the new commit.
+
+The independent exercise was to create a synthetic `ReviewFinding` and print its severity enum value and suggestion. The user chose to close Day 3 and proceed to Day 4, so the exercise was deferred. Day 4 begins with a comparison of static application security testing, secret scanning and dependency scanning.
 
 # Day 4 — Security and Static Analysis
 
-Status: Not started.
+Status: Complete. The user verified the live demo PR and chose to defer the knowledge review and independent exercise.
+
+## Step 4.1 — Understand SAST, Secret Scanning and Dependency Scanning
+
+Static application security testing (SAST) examines source code without executing it. For example, it can flag a SQL query assembled from request input in either a FastAPI route or a Spring Boot controller. Secret scanning looks for likely credentials in code and configuration. Dependency scanning compares package versions declared or resolved through tools such as pip or Maven with known vulnerability advisories.
+
+ReviewPilot currently applies basic redaction to PR patches before sending them to Gemini. Dedicated secret scanning belongs before the Gemini request so ReviewPilot can redact or withhold sensitive patches. Redacting a GitHub comment only protects that comment. If a token already appears in the repository, scanning or redacting the AI input does not remove the original exposure. SAST checks code for security issues and can provide independent findings for the PR report.
+
+The user correctly matched unsafe SQL construction to SAST, a hardcoded token to secret scanning, and a vulnerable package version to dependency scanning. They identified secret scanning as a check to run before sending patches to Gemini. This walkthrough required no packages, application code changes, or scanner runs.
+
+## Step 4.2 — Install and Understand Semgrep
+
+Semgrep Community Edition reads source code and applies rules without executing the code under review. A rule can identify a risky code pattern and report its location. This is similar to running a Java static analysis tool with a rule set. Semgrep is installed as a standalone CLI and will supply findings to the PR review pipeline in a later step.
+
+Semgrep 1.190.0 was installed in the repository-root `.venv` with Python 3.13.3 on Windows x64. From the repository root, `./.venv/Scripts/python.exe -m pip show semgrep` confirmed the package and its location. The first `--version` check failed in the restricted shell because Semgrep could not open the Windows certificate store. The version check succeeded outside that shell with `PYTHONUTF8=1` and `SEMGREP_ENABLE_VERSION_CHECK=0` set for the command session, and returned `1.190.0`. No certificate settings were changed. The README records manual installation and verification. The first scan is Step 4.3.
+
+## Step 4.3 — Run Semgrep Against Controlled Sample Code
+
+The first local scan used a temporary sample and one YAML rule. Semgrep parsed the Python source and matched the structure of a `logging.info` call with an argument named `api_key`. In a Semgrep pattern, `...` can match zero or more arguments. The YAML `pattern` value is interpreted by Semgrep. The sample function was never called and contained no credential value. The rule is intentionally narrow. It looks for this specific logging call and argument name and cannot track a credential through different variable names. [Semgrep rule syntax](https://docs.semgrep.dev/writing-rules/rule-syntax)
+
+### Reproduce the scan
+
+Create a temporary folder named `ReviewPilot-semgrep-example` under `$env:TEMP` and save these two files in it. Use `logging_sample.py` for the Python sample.
+
+```python
+import logging
+
+def report_connection(api_key: str) -> None:
+    logging.info("API key: %s", api_key)
+    logging.info("Connection established")
+```
+
+Save the local rule as `logging-rule.yml`.
+
+```yaml
+rules:
+  - id: avoid-api-key-logging
+    languages: [python]
+    severity: WARNING
+    message: Report the connection status without logging the API key.
+    pattern: logging.info(..., api_key)
+```
+
+From the ReviewPilot repository root in PowerShell, resolve the installed scanner path, then use `Push-Location` to switch to the sample folder. `--config` selects the local rule, `--metrics=off` disables telemetry, `--disable-version-check` skips the update check, and `--json` requests machine-readable findings. `Pop-Location` returns to the repository root. [Semgrep Community Edition scan options](https://docs.semgrep.dev/customize-semgrep-ce)
+
+```powershell
+$semgrep = (Resolve-Path .\.venv\Scripts\semgrep.exe).Path
+$env:PYTHONUTF8 = "1"
+Push-Location (Join-Path $env:TEMP "ReviewPilot-semgrep-example")
+& $semgrep scan --config logging-rule.yml --metrics=off --disable-version-check --json --quiet logging_sample.py
+Pop-Location
+```
+
+Semgrep 1.190.0 reported one `WARNING` with `check_id` of `avoid-api-key-logging`, `path` of `logging_sample.py`, and `start.line` of `4`. The status-only call on line 5 was unflagged. The scan returned exit code `0` and an empty `errors` list. By default, a successful scan can return exit code `0` with findings, so read the `results` list to determine whether any rules matched. Those JSON fields will inform the integration in Step 4.4. No new dependencies or application changes were needed.
+
+## Step 4.4 — Integrate Semgrep Scan Results
+
+`backend/semgrep_results.py` reads the Semgrep JSON report and returns a list of `SemgrepFinding` objects. Pydantic's `validation_alias` lets a field read from a differently named JSON key, similar to Jackson's `@JsonProperty` when reading a DTO. `AliasPath("start", "line")` reads `report_finding["start"]["line"]` into the model's `line` field. That line points to the source file scanned by Semgrep. The model also keeps the rule ID, filename, severity and message. It ignores other fields, including source excerpts.
+
+`model_validate_json()` parses and validates the report in one call. A completed scan with empty `results` and `errors` lists returns `[]`. Invalid JSON, invalid finding fields, or a report containing scanner errors raise a generic `ValueError`. An incomplete scan can include findings, so callers must treat it as a failure even when some rules matched. This parser keeps Semgrep's own severity and location for the later combined report. No new dependencies were required.
+
+### Verification
+
+To reproduce the manual check, rerun the Step 4.3 scan with `--output report.json` added before `logging_sample.py`. That flag saves the JSON to the sample folder. From `backend` in PowerShell, start Python using `./.venv/Scripts/python.exe`. When the `>>>` prompt appears, enter:
+
+```python
+import os
+from pathlib import Path
+from semgrep_results import parse_semgrep_results
+
+report = Path(os.environ["TEMP"]) / "ReviewPilot-semgrep-example" / "report.json"
+findings = parse_semgrep_results(report.read_bytes())
+print(findings[0].model_dump())
+```
+
+`Path` joins the folder and file names, similar to Java's `Path.resolve()`. `read_bytes()` reads the report as raw bytes and `model_dump()` turns the first finding into a Python dictionary. The live local scan yielded one `WARNING` from `avoid-api-key-logging` at line `4` of `logging_sample.py`.
+
+From `backend` in PowerShell run `./.venv/Scripts/python.exe -m pytest -q tests/test_semgrep_results.py` to run the eight parser cases. `-m pytest` runs the installed Pytest module, and `-q` shows a short summary. The cases cover the expected finding shape, a clean scan, malformed JSON, missing scanner status, invalid source line types and scanner errors with partial findings. The complete backend suite was run with `./.venv/Scripts/python.exe -B -m pytest -q -p no:cacheprovider` and reported `111 passed`. `-B` skips bytecode cache writes and `-p no:cacheprovider` disables Pytest's cache plugin for this run.
+
+## Step 4.5 — Install and Understand Gitleaks
+
+Gitleaks is a standalone secret scanner. Its rules look for likely credentials using patterns such as known token formats, and some rules check how random the matched value looks. A match indicates a likely exposure and gives a location to inspect. ReviewPilot will use secret scanning to identify sensitive content before sending authorized patches to Gemini. The Windows executable runs independently of the Python virtual environments. [Gitleaks documentation](https://github.com/gitleaks/gitleaks)
+
+The user manually installed `Gitleaks.Gitleaks` version `8.30.1` via Winget. Winget reported that it added the `gitleaks` alias and updated `PATH`. The existing restricted shell could locate the installed binary but denied execution from the Winget package directory. Running the installed executable's `version` command outside that shell returned `8.30.1`. The README records the installation and how to verify it in a fresh PowerShell terminal. No application files or Python dependencies changed. The first scan is Step 4.6.
+
+## Step 4.6 — Scan for Dummy Hardcoded Credentials
+
+Gitleaks 8.30.1 scanned a temporary folder containing a fake API key assignment and an ordinary timeout setting. Its built-in `generic-api-key` rule flagged `samples/sample_config.py` at line 2. This scan used file contents without needing a Git repository. The folder scan returned one finding and exit code `1`. The scan of only the clean folder returned an empty JSON array and exit code `0`. We checked both reports and captured output to confirm that neither contained the synthetic value. The `Secret` field in the finding was `REDACTED`. [Gitleaks CLI reference](https://github.com/gitleaks/gitleaks/tree/v8.30.1#usage)
+
+### Reproduce the scan
+
+From the ReviewPilot root in a fresh PowerShell terminal where `gitleaks version` works, create a uniquely named folder under `$env:TEMP`. `New-Item` creates the folders and `Set-Content` writes the two sample files. The dummy value was created for this exercise and has no connection to an account or service.
+
+```powershell
+$fixture = Join-Path $env:TEMP ("ReviewPilot-gitleaks-" + [guid]::NewGuid())
+$samples = Join-Path $fixture "samples"
+$clean = Join-Path $samples "clean"
+New-Item -ItemType Directory -Path $clean -Force | Out-Null
+$dummyValue = "R7m3Z6q8L4w9P2k5V1f0N6s8U3d7H9x4"
+@("# Synthetic scanner fixture", ('API_KEY = "{0}"' -f $dummyValue)) |
+    Set-Content -LiteralPath (Join-Path $samples "sample_config.py") -Encoding ascii
+"REQUEST_TIMEOUT_SECONDS = 10" |
+    Set-Content -LiteralPath (Join-Path $clean "clean_config.py") -Encoding ascii
+```
+
+Run the two scans. `dir` scans files in the specified folder. `--redact=100` masks matched values in the output, and `--report-format json` with `--report-path` saves each report separately. `$LASTEXITCODE` shows the result of the most recent CLI invocation. `Pop-Location` returns to the repository root.
+
+```powershell
+Push-Location $fixture
+gitleaks dir samples --redact=100 --no-banner --report-format json --report-path findings.json
+$LASTEXITCODE
+gitleaks dir samples/clean --redact=100 --no-banner --report-format json --report-path clean-findings.json
+$LASTEXITCODE
+Pop-Location
+```
+
+Expect `1` for the first exit code and `0` for the second. The first report should contain a single `generic-api-key` finding and the second report should contain `[]`. This demonstrates output masking. The source file itself still contains the original fixture value. Step 4.7 will address removing sensitive values from the content ReviewPilot prepares. No application code or dependencies changed in this step.
+
+## Step 4.7 — Redact Detected Sensitive Information
+
+`backend/secret_redaction.py` uses the `File`, `StartLine`, and `EndLine` fields from Gitleaks to replace flagged patch lines with `[REDACTED]`. Pydantic's `TypeAdapter` validates a top-level list of findings. In Java, this is similar to reading a JSON array with a Jackson `TypeReference<List<Location>>` and validating each object. The helper only needs the locations, so it can use a report where the scanner already masked the credential value. It expects a report from scanning the exact patch text as a single file. [Gitleaks finding format](https://github.com/gitleaks/gitleaks/blob/v8.30.1/report/finding.go)
+
+Gitleaks reports one-based line numbers and an inclusive end line. `range(start_line - 1, end_line)` converts these into the correct zero-based Python list indexes because `range()` excludes its stop value. Each flagged line retains its unified diff prefix and line ending, so the existing mapper can still translate added patch lines into source file lines. The helper raises a generic `ValueError` for invalid JSON, another file's coordinates, an invalid range, or a match that overlaps a diff header or marker. It returns no patch in those cases. Step 4.8 will connect scanning and redaction to the AI workflow. No new dependencies were needed.
+
+### Verification
+
+The live test used a temporary `samples/sample.patch` with a hunk header on line 1, an ordinary timeout setting on line 2, and the synthetic API key assignment from Step 4.6 on an added line 3. From the temporary folder, `gitleaks dir samples --redact=100 --no-banner --report-format json --report-path findings.json` created a masked JSON report and exited with code `1` for the finding. For a manual check, start the backend Python interpreter from `backend` and pass the original patch text and report to `redact_gitleaks_findings(patch, report_json, file="samples/sample.patch")`. Use the same path reported in the JSON `File` field. The result contained `+[REDACTED]` on line 3, the timeout setting stayed intact, and `map_added_lines()` still returned `{3: 9}`. The original fixture and report were temporary.
+
+From `backend` in PowerShell, run `./.venv/Scripts/python.exe -m pytest -q tests/test_secret_redaction.py`. `-m pytest` runs Pytest and `-q` shows the short result. Expect ten passing cases covering a clean report, CRLF and diff line mapping, overlapping multiline matches, malformed input and invalid locations. The full suite reported `121 passed`.
+
+## Step 4.8 — Ensure Secret Scanning Precedes External AI Analysis
+
+`review_code()` is the shared entry point for manual snippets and PR reviews. It now awaits `scan_and_redact_code()` before it creates a Gemini client. PR review passes `is_patch=True` so the redactor can preserve the diff prefixes and existing line mapping. A snippet uses ordinary line replacement. The earlier repository allowlist and patch sanitization remain in place for manual and automatic PR reviews.
+
+`backend/gitleaks_scan.py` locates Gitleaks on `PATH`. Python's `subprocess.run()` invokes the installed executable with an argument list, similar to Java's `ProcessBuilder`. The code is sent as UTF-8 through standard input. Gitleaks runs in an empty temporary directory with a minimal environment and writes a masked JSON report there. The source code is never written to a temporary file. `TemporaryDirectory` cleans up when the `with` block exits, similar to scoped resource cleanup with Java's try-with-resources. `asyncio.to_thread()` moves the synchronous process call off FastAPI's async event loop so other requests can continue while the scanner runs.
+
+The runner requires a valid report and a matching exit status: `0` for a clean scan and the configured `10` for findings. It limits the scan to 10 seconds. Malformed reports, mismatched statuses, unavailable executables and unusable finding locations all stop the affected request before Gemini. The scanner examines the code body. Patches are already filtered by filename before reaching the AI service, and authorization still controls which repositories are sent for review. Gitleaks is required on `PATH` for AI review and remains a standalone executable. No Python dependencies were added. [Gitleaks stdin usage](https://github.com/gitleaks/gitleaks/tree/v8.30.1#stdin)
+
+### Verification
+
+From `backend` in PowerShell, run `./.venv/Scripts/python.exe -m pytest -q tests/test_gitleaks_scan.py tests/test_ai_review.py` to exercise the scanner and AI boundary. The focused cases mock the child process and Gemini client. They check UTF-8 input, clean scans, redaction, malformed or missing reports, exit-code mismatches, unavailable executables, timeouts and the order of the scanner and Gemini calls. The full backend suite reported `134 passed`.
+
+The live local check used Gitleaks 8.30.1 on a synthetic credential in a snippet and a unified diff, plus a clean snippet. The Gemini client was mocked and captured the exact request JSON. It received the redacted versions of both detections and the original clean snippet. The diff still mapped patch line 3 to source line 9. A separate check removed Gitleaks from the verification process's `PATH` and confirmed that Gemini was never initialized. No external requests were made.
+
+## Step 4.9 — Implement a Common Finding Model
+
+`backend/review_models.py` now defines `CommonFinding` as an internal Pydantic model, similar to a shared Java DTO. It holds the producing tool, filename, one-based line number, line type, category, and message. `FindingSource` and `FindingLineType` are enums. They restrict input to the tools ReviewPilot uses and to `source` or `patch` line numbering. For example, line 4 from Semgrep can mean line 4 in the file, while line 4 from Gemini can mean the fourth line of the diff.
+
+`FindingSeverity | None = None` allows a severity from the existing enum or an absent value. Rule ID and suggestion are also optional because the tools supply different details. `ConfigDict(extra="forbid")` rejects any undeclared field, including a raw scanner `secret` field. The callers that convert tool results must supply a safe message. The existing `ReviewFinding` and `ReviewResult` still define the JSON schema sent to Gemini. Conversion and combining are Step 4.10. This step added no dependencies.
+
+### Verification
+
+For a manual check, start `./.venv/Scripts/python.exe` from `backend` in PowerShell and enter the following at the `>>>` prompt. The object represents a Gitleaks match whose coordinates refer to a scanned patch. Expect `patch None` from `print()`.
+
+```python
+from review_models import CommonFinding
+
+finding = CommonFinding(
+    source="gitleaks",
+    file="config.py",
+    line=2,
+    line_type="patch",
+    category="security",
+    message="Possible credential in the patch",
+    rule_id="generic-api-key",
+)
+print(finding.line_type.value, finding.severity)
+```
+
+From `backend` in PowerShell, run `./.venv/Scripts/python.exe -m pytest -q tests/test_review_models.py`. `-m pytest` runs Pytest and `-q` shows the short result. The new cases accept examples from all three tools, reject invalid line numbers, enum values and undeclared fields, and check the Gemini response schema. A separate verification compared the complete generated Gemini schema with the one from the committed backend model and confirmed they were equal. The full backend suite reported `145 passed`.
+
+## Step 4.10 — Combine Security and AI Review Results
+
+`backend/combined_review.py` defines `combine_pr_findings()`. It takes the findings for one PR snapshot and converts each tool's result into `CommonFinding`. This is similar to a Spring service mapping several DTO types into one reporting DTO. Python's `Iterable` means the function accepts any collection it can loop over. `for file, finding in gemini_findings` unpacks a pair into the original GitHub path and the model's finding, matching the pairs returned by `review_patch_findings()` in `backend/pr_review.py`.
+
+- Gemini entries use the original path from the PR review and retain the patch line, category, severity and suggestion.
+- Semgrep entries use the parsed source file path and source line. ReviewPilot categorizes this input as security analysis. The combiner maps Semgrep's current severities into `FindingSeverity` and maps legacy `INFO`, `WARNING`, and `ERROR` to low, medium, and high. An unfamiliar severity is left unset. [Semgrep severity reference](https://docs.semgrep.dev/writing-rules/rule-syntax#required)
+- Gitleaks entries use the original PR path supplied alongside the finding and the starting line from scanning that file's patch. The location parser now retains the optional `RuleID`. The common finding uses a fixed description and includes no `Secret`, `Match`, or scanner-supplied description. Gitleaks severity is left unset.
+
+The function returns one list in Gemini, Semgrep, then Gitleaks order. It preserves input order within each tool's results. It does not infer which source line corresponds to a patch line. Deduplication is Step 4.11, and wiring the results into published GitHub reports is Step 4.12. No new dependencies were added.
+
+### Verification
+
+From `backend` in PowerShell, start `./.venv/Scripts/python.exe` and enter the following in the `>>>` prompt. The scanner inputs are synthetic JSON strings in their real report formats. The sample does not call Gemini or run a scanner.
+
+```python
+from combined_review import combine_pr_findings
+from review_models import ReviewFinding
+from secret_redaction import parse_gitleaks_locations
+from semgrep_results import parse_semgrep_results
+
+ai = ReviewFinding(
+    file="settings.py", line=4, category="bug", severity="low",
+    message="Handle missing settings", suggestion="Use a default",
+)
+static = parse_semgrep_results(
+    '{"results":[{"check_id":"avoid-api-key-logging","path":"settings.py",'
+    '"start":{"line":4},"extra":{"severity":"WARNING","message":"Avoid logging API keys"}}],'
+    '"errors":[]}'
+)
+secrets = parse_gitleaks_locations(
+    '[{"File":"","StartLine":4,"EndLine":4,"RuleID":"generic-api-key","Secret":"REDACTED"}]'
+)
+combined = combine_pr_findings(
+    [("settings.py", ai)], static, [("settings.py", finding) for finding in secrets]
+)
+print([(finding.source.value, finding.line_type.value, finding.line) for finding in combined])
+```
+
+Expect `[('gemini', 'patch', 4), ('semgrep', 'source', 4), ('gitleaks', 'patch', 4)]`. From the same `backend` directory, run `./.venv/Scripts/python.exe -m pytest -q tests/test_combined_review.py` to see a short summary of the ten combiner cases. They cover mixed inputs, empty results, secret omission, and severity mapping. The full backend suite reported `155 passed`.
+
+## Step 4.11 — Implement Basic Finding Deduplication
+
+After normalizing tool output into `CommonFinding` objects, `combine_pr_findings()` passes its list through `deduplicate_findings()` in `backend/combined_review.py`. The helper builds a tuple from each finding's tool, file, line type, line number, category, severity, rule ID, message, and suggestion. A tuple is an ordered collection of fixed values. Here it acts like a Java record used as a lookup key. A Python `set`, similar to a Java `HashSet`, tracks keys that have already appeared. The output list preserves the first occurrence of each key in the order it arrived.
+
+Two findings with the same line number can refer to different coordinates or reflect different tools and rules. Including those fields in the key preserves both findings. This step checks exact equality of the normalized fields and leaves comparisons across tools or between differently worded findings for future work. The combiner's output will feed the consolidated GitHub report in Step 4.12. No new dependencies were added.
+
+### Verification
+
+For a manual check, create `finding` using the Step 4.9 example from `backend` in PowerShell. In the same Python session, enter the following. `model_copy()` creates a separate object with the same field values. Expect `1`.
+
+```python
+from combined_review import deduplicate_findings
+
+print(len(deduplicate_findings([finding, finding.model_copy()])))
+```
+
+From `backend` in PowerShell, run `./.venv/Scripts/python.exe -m pytest -q tests/test_combined_review.py`. `-m pytest` runs Pytest and `-q` shows a short summary. Expect 19 cases, including nine new cases covering duplicate removal, first-occurrence ordering, separate reports at the same line number, and the combiner's use of deduplication. The full backend suite reported `164 passed`.
+
+## Step 4.12 — Publish Consolidated PR Reports
+
+An authorized GitHub webhook still acknowledges the event before the background work starts. `review_and_publish_summary()` checks the event commit, fetches the changed-file list, and checks the head again. It uses `asyncio.gather()` to run the two local security checks concurrently. This is similar to waiting for two independent futures in Java. `PrPatchScan` is a Python `@dataclass`, which generates a constructor for the findings, redacted patches, and status fields.
+
+- `pr_security.py` runs Gitleaks on the original available text patches. The scanner returns locations and rule IDs. ReviewPilot uses them to redact patches before the existing filters and Gemini input check. The publisher receives only the safe details needed to describe a detection. If a patch cannot be scanned or safely redacted, it is withheld from Gemini.
+- `github_client.py` streams Python file content from GitHub by the blob SHA in the verified changed-file response. This keeps Semgrep's source line tied to the exact file version. `semgrep_scan.py` stages that content in a temporary directory under generated names, runs the local rule in `semgrep_rules.yml`, and restores the repository filename in each finding. The subprocess gets temporary settings and runtime paths. Metrics and version checks are disabled, and the scan does not execute the Python source. [GitHub Git blob API](https://docs.github.com/en/rest/git/blobs#get-a-blob) · [Semgrep scan options](https://docs.semgrep.dev/cli-reference#semgrep-scan)
+- After Gemini finishes or fails, `combine_pr_findings()` normalizes and deduplicates the available results. The Markdown report includes the commit, each tool's status, totals and findings with their line types. `format_report_text()` redacts supported patterns and escapes untrusted text before publishing. The task rechecks the PR head before creating one summary comment and before any eligible Gemini inline comments.
+
+The report distinguishes completed, partial, failed and skipped checks. Each security check handles at most 20 files within a 30-second budget. Semgrep uses one local rule, only handles changed Python files up to 256 KiB, and can match pre-existing code in those files. The summary shows up to 30 findings while preserving the overall counts. No Python packages were added. Gitleaks uses `PATH`, and an alternative Semgrep executable can be set with `SEMGREP_EXECUTABLE` as shown in `.env.example`.
+
+### Verification
+
+From `backend` in PowerShell, run `./.venv/Scripts/python.exe -m pytest -q tests/test_webhooks.py tests/test_pr_review.py tests/test_semgrep_results.py`. `-m pytest` runs Pytest and `-q` shows a short result. The integration cases use simulated GitHub and Gemini responses. They check a three-tool report, independent tool failures, redaction before Gemini, exact file retrieval, missing Semgrep coverage and stale commit handling. The full backend suite reported `169 passed`.
+
+A local integration check ran both installed scanners on synthetic code while mocking GitHub and Gemini. The first attempt revealed that Semgrep's restricted subprocess environment needed writable temporary paths and tool settings. After configuring those paths inside the scan's temporary directory, the check captured three findings in one report and a Gemini inline comment at source line 4. It verified that neither the summary nor the Gemini request included the dummy value. A separate live Semgrep run verified coverage of both a matching and a clean file. To check the workflow from GitHub, follow the automatic report steps in `README.md` with the authorized demo PR and inspect the new comment for the commit SHA, three tool statuses, and findings. No live GitHub comment was posted during verification.
+
+## Step 4.13 — Test Security Scanning Functionality
+
+`backend/tests/test_pr_security.py` exercises PR-level security scanning. One case simulates a failed Gitleaks scan followed by a successful one. ReviewPilot withholds the failed patch, prepares the successful patch with its flagged line redacted, and includes its finding under a partial Gitleaks status. The other case verifies that a finding on a diff header can appear in the report while the patch is withheld from Gemini because the location cannot be safely redacted.
+
+`backend/tests/test_semgrep_scan.py` simulates the Semgrep subprocess. The test checks that ReviewPilot stages exactly the expected bytes under a generated filename and maps the finding back to the PR path and source line. A negative case rejects a reported filename outside the staged set. This fixture checks both arguments and results, similar to using a Mockito answer to inspect an invocation. The tests use synthetic inputs and require no scanner binaries, credentials, or external network access. No production code or dependencies changed.
+
+### Verification
+
+From `backend` in PowerShell, run `./.venv/Scripts/python.exe -m pytest -q tests/test_pr_security.py tests/test_semgrep_scan.py`. `-m pytest` runs Pytest, and `-q` shows the short summary. Expect four passing regression cases. The full suite ran using `./.venv/Scripts/python.exe -B -m pytest -q -p no:cacheprovider` and reported `173 passed`.
+
+The local end-to-end check sent a signed FastAPI webhook through `TestClient`, used the real Gitleaks and Semgrep executables on synthetic code, and mocked GitHub and Gemini. The initial run recorded a Semgrep failure. A diagnostic standalone scan completed in 10.8 seconds, and the signed-webhook retry completed with Semgrep taking 11.3 seconds. The exact cause of the initial failure was not established. The successful run produced one consolidated report with all three tools, one correctly located inline comment, and no dummy credential in the report or Gemini request. A stale event produced no further publication.
+
+## Step 4.14 — Day 4 Documentation and Knowledge Review
+
+### Current application flow
+
+1. FastAPI receives a signed GitHub pull request webhook, validates the request, checks repository authorization, and schedules a background review for the event commit.
+2. The background task verifies the PR head before and after retrieving changed files. Gitleaks scans available patches locally, and Semgrep applies the bundled logging rule to changed Python source fetched by blob SHA.
+3. ReviewPilot retains only safe Gitleaks finding details for the report. It redacts flagged patch lines and withholds patches it cannot safely prepare. The shared `review_code()` entry point scans the prepared code again before sending it to Gemini. Pydantic validates Gemini's response.
+4. The combiner converts Gemini, Semgrep, and Gitleaks results into `CommonFinding` records, keeps the tool and line type for each, and removes exact duplicates. The report lists each tool's completion status alongside its available findings.
+5. ReviewPilot rechecks the commit and publishes the consolidated summary. It also maps eligible Gemini patch lines to added source lines and checks the head before each inline comment.
+
+### Verification and troubleshooting
+
+The backend suite reported 173 passing tests, including the security and stale-commit cases. During live setup, the forwarded health endpoint returned HTTP 200, while the forwarded webhook probe returned HTTP 503 with `Webhook secret is not configured`. The root `.env` contained a configured secret. Loading it with Uvicorn's `--env-file ../.env` made a signed local ping return HTTP 200. The user subsequently confirmed that the live workflow worked after pushing a commit to the demo PR. [Startup and verification instructions](../README.md#automatic-consolidated-pr-report)
+
+Gitleaks and Semgrep are standalone executables. The Day 4 integration scans available patches and changed Python files with the documented limits. The user chose to close Day 4 and deferred the knowledge review and independent exercise. Day 5 will add functional API and UI tests for the demo application, building on the current backend test suite and PR workflow.
+
+## Day 4 Optional Task — Integrate OSV-Scanner
+
+OSV-Scanner checks pinned package names and versions against known vulnerability advisories. This is similar to running a dependency audit on Maven artifacts. The user installed the standalone Windows executable with Winget from the repository root using `winget install --id Google.OSVScanner --exact --source winget`. `osv-scanner --version` reported `2.8.1`. No Python packages were added. [OSV-Scanner installation](https://google.github.io/osv-scanner/installation/#windows-winget)
+
+`scripts/check-dependencies.ps1` runs from the repository root it derives from `$PSScriptRoot`. PowerShell's `@scanArguments` passes the entries of an array as separate command arguments, similar to passing a list to Java's `ProcessBuilder`. Each `--lockfile` selects one specific requirements file. The `requirements.txt:` prefix tells OSV-Scanner to parse the development manifest as pip requirements, and that file includes the runtime requirements with `-r`. `--no-resolve` keeps the scan focused on the declared packages. It does not audit every dependency installed in the virtual environment. The command contacts OSV for advisories and runs independently of the webhook. [OSV-Scanner source options](https://google.github.io/osv-scanner/usage/scan-source#specify-lockfiles)
+
+### Verification
+
+From the ReviewPilot repository root in PowerShell, run `./scripts/check-dependencies.ps1` and then `$LASTEXITCODE`. The real scan found six packages in the runtime manifest and eight in the development manifest, which includes the six runtime packages. OSV-Scanner reported `No issues found` and exited with `0` at the time of the scan. The wrapper returned the unchanged codes `0`, `1`, `127`, and `128` in a separate check with a temporary stand-in. `1` reports findings, `127` reports a general error, and `128` reports that no packages were found. The restricted shell blocked local PowerShell scripts, so both checks ran in the normal shell without changing system settings. [OSV-Scanner return codes](https://google.github.io/osv-scanner/output/#return-codes)
+
+## Day 4 Optional Task — Integrate Ruff
+
+Ruff checks Python source for common mistakes such as unused imports and undefined names. It plays a similar role to Checkstyle or PMD in a Java project. The user installed `ruff==0.17.8` into `backend/.venv` using pip, and the tool is pinned in `backend/requirements-dev.txt` as a development dependency.
+
+The first lint run with the version's defaults reported 22 findings about import ordering, an unnecessary explicit UTF-8 argument, and broad exception handling. The project now uses `backend/ruff.toml` to specify an initial baseline of Pyflakes (`F`) and selected pycodestyle rule groups (`E4`, `E7`, `E9`) with Python 3.13 as the target. This gives developers a consistent starting check for correctness and avoids changing existing import conventions or background error handling as part of setup. [Ruff rules](https://docs.astral.sh/ruff/rules/)
+
+### Verification
+
+From the ReviewPilot repository root in PowerShell, run `./backend/.venv/Scripts/ruff.exe check --no-cache backend`. `check` examines files for lint violations and `--no-cache` skips cache writes. The backend returned `All checks passed!`. A negative check piped `import os` to Ruff using `--stdin-filename backend/ruff_sample.py -`. That flag gives the synthetic code a filename for settings lookup, and `-` reads from standard input. Ruff returned `F401` for the unused import and exit code `1`. The full backend suite reported `173 passed`, `pip check` reported no broken requirements, and OSV-Scanner returned `No issues found` after scanning the updated development manifest with nine pinned packages.
 
 # Day 5 — Playwright and Pytest
 
-Status: Not started.
+Status: Partially verified. The user chose to start Day 6 with remaining Day 5 tasks open.
+
+The task app lives in the separate `ReviewPilot-Demo-App` repository. Its React UI calls FastAPI endpoints for demo login, task creation, completion, and filtering. The React production build passed. A browser check in installed Chrome verified the login and task flow.
+
+The demo repository now has five Pytest and HTTPX API tests and one Playwright browser smoke test. The API tests passed against a live local FastAPI server and generated JUnit XML. The browser test covers task creation, completion, and the Open and Completed filters. Playwright installation, execution, and failure artifacts remain pending. The demo README has the startup commands and the planned artifact paths that Day 6 will use.
 
 # Day 6 — GitHub Actions and Quality Gates
 
-Status: Not started.
+Status: In progress at Step 6.3.
+
+## Step 6.1 — Understand CI/CD and GitHub Actions
+
+Continuous integration (CI) automatically builds and tests proposed changes. GitHub Actions can start a CI workflow when a pull request changes. Continuous delivery (CD) takes changes that pass those checks and prepares them for release. Day 6 uses CI to test pull requests and report their quality checks. [GitHub’s CI guide](https://docs.github.com/en/actions/get-started/continuous-integration)
+
+The first workflow will run the existing ReviewPilot backend tests. A later workflow in `ReviewPilot-Demo-App` will start the demo API and UI and run their smoke tests. ReviewPilot will then retrieve the result for the matching commit and report it on the PR. The user correctly identified GitHub Actions as the test executor and ReviewPilot as the reporting service. This walkthrough needed no setup commands or dependencies.
+
+## Step 6.2 — Understand Workflows, Jobs, Steps and Runners
+
+A GitHub Actions workflow defines when automation starts and which jobs run. Our example used one backend test job with steps to check out the source, set up Python, install the development requirements, and run Pytest. The runner is the machine that executes the job. The steps of one job share that runner, so the Pytest step can use the packages installed in an earlier step. The user correctly identified the Pytest command as a step. This walkthrough required no workflow files or packages. [GitHub Actions concepts](https://docs.github.com/en/actions/get-started/understand-github-actions)
+
+## Step 6.3 — Create the First GitHub Actions Workflow
+
+`.github/workflows/backend-ci.yml` defines **Backend CI** in the ReviewPilot repository. `on` lists events that can start it. The `push` filter matches the branch receiving the push, and the `pull_request` filter matches the PR's target branch. Both filters include `main` and `master` because the user pushes to the primary branch and the current local branch tracks `origin/master`. [GitHub workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#on)
+
+The `backend-tests` job uses a GitHub-hosted Ubuntu runner and read-only repository contents permission. `uses` runs a reusable GitHub Action. The checkout and Python setup actions are pinned to release commit SHAs, and checkout leaves no saved Git credentials for the test steps. `run` executes a command on the runner. The job installs the existing development requirements from the root and then runs Pytest with `working-directory: backend`, where the test imports resolve. No new local dependencies or repository secrets were needed. [Checkout v7.0.1](https://github.com/actions/checkout/releases/tag/v7.0.1) · [Setup Python v7.1.0](https://github.com/actions/setup-python/releases/tag/v7.1.0)
+
+The workflow parsed successfully in a local YAML check, and `python -m pytest -q` from `backend` reported `173 passed`. After the user commits and pushes the workflow, **Actions → Backend CI** should show the run for that commit and a successful **Run backend tests** step if the suite passes on Ubuntu. The hosted run remains to be verified.
 
 # Day 7 — Persistence and Dashboard
 

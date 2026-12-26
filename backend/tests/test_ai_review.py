@@ -27,6 +27,7 @@ def gemini_client(monkeypatch):
         }))
     )
     monkeypatch.setattr(ai_review.genai, "Client", client_factory)
+    monkeypatch.setattr(ai_review, "scan_and_redact_code", lambda code, *, is_patch: code)
     monkeypatch.setenv("GEMINI_API_KEY", "test-api-key")
     monkeypatch.delenv("GEMINI_MODEL", raising=False)
     return client_factory, async_client
@@ -135,3 +136,38 @@ def test_review_code_rejects_empty_file_name(gemini_client):
         asyncio.run(review_code("print('hello')", file=" "))
 
     client_factory.assert_not_called()
+
+
+def test_review_code_scans_before_creating_gemini_client(monkeypatch, gemini_client):
+    client_factory, async_client = gemini_client
+    patch = "@@ -0,0 +1 @@\n+synthetic_sensitive_content"
+    redacted = "@@ -0,0 +1 @@\n+[REDACTED]"
+
+    def scan(code, *, is_patch):
+        client_factory.assert_not_called()
+        assert code == patch
+        assert is_patch is True
+        return redacted
+
+    monkeypatch.setattr(ai_review, "scan_and_redact_code", scan)
+
+    asyncio.run(review_code(patch, file="sample.py", is_patch=True))
+
+    assert json.loads(async_client.interactions.create.call_args.kwargs["input"]) == {
+        "file": "sample.py",
+        "code": redacted,
+    }
+
+
+@pytest.mark.parametrize("error", [RuntimeError("Gitleaks scan failed"), ValueError("Invalid Gitleaks JSON report")])
+def test_review_code_stops_on_scanner_failure(monkeypatch, gemini_client, error):
+    client_factory, async_client = gemini_client
+    scanner = MagicMock(side_effect=error)
+    monkeypatch.setattr(ai_review, "scan_and_redact_code", scanner)
+
+    with pytest.raises(type(error), match=str(error)):
+        asyncio.run(review_code("print('hello')"))
+
+    scanner.assert_called_once_with("print('hello')", is_patch=False)
+    client_factory.assert_not_called()
+    async_client.interactions.create.assert_not_awaited()

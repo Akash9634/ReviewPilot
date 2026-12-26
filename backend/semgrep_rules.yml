@@ -1,0 +1,6 @@
+rules:
+  - id: avoid-api-key-logging
+    languages: [python]
+    severity: WARNING
+    message: Report the connection status without logging the API key.
+    pattern: logging.info(..., api_key)

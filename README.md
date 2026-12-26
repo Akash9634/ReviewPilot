@@ -105,7 +105,7 @@ The technology stack may evolve during implementation.
 
 ## Planned Architecture
 
-The working integration receives signed GitHub pull request events through a VS Code tunnel, fetches changed files for supported actions, and publishes a summary comment using the configured GitHub token. For repositories explicitly authorized for AI review, FastAPI schedules a background task to analyse sanitized patches and publish a classified AI review summary. The backend tests cover this workflow with mocked GitHub and Gemini responses.
+The working integration receives signed GitHub pull request events through a VS Code tunnel and fetches changed files for supported actions. For repositories explicitly authorized for AI review, FastAPI schedules a background task that runs local security checks, reviews redacted patches with Gemini, and publishes one consolidated summary. The backend tests cover this workflow with mocked GitHub and Gemini responses.
 
 Developer creates or updates a Pull Request.
 
@@ -140,7 +140,7 @@ Directories will be introduced incrementally during development.
 
 The separate public repository `ReviewPilot-Demo-App` hosts the sample code and pull requests used to demonstrate ReviewPilot. The first test pull request adds `dice_roller.py` from `feature/sample-code` into `main`. [Demo PR #1](https://github.com/Akash9634/ReviewPilot-Demo-App/pull/1)
 
-The demo application will contain a minimal task management system with a user interface, backend APIs and regression test suites.
+The demo is now a task management app with a React interface and FastAPI endpoints. Its own repository contains the HTTPX API tests, the Playwright smoke test, and the commands that produce JUnit reports and browser failure artifacts. The API suite has passed locally. The first Playwright run is pending. Day 6 will configure GitHub Actions to run these tests on the demo PR and connect the results to ReviewPilot.
 
 Controlled Pull Requests will be used to demonstrate:
 
@@ -199,6 +199,62 @@ Frontend installation instructions: Pending implementation.
 
 Database configuration: Pending implementation.
 
+### Semgrep for Local Security Scanning
+
+Semgrep is a separate command-line tool for static security analysis. For local development, use a dedicated `.venv` in the repository root to keep its dependencies separate from `backend/.venv`. From the repository root in PowerShell, with the backend virtual environment already created, run:
+
+```powershell
+.\backend\.venv\Scripts\python.exe -m venv .venv
+.\.venv\Scripts\python.exe -m pip install "semgrep==1.190.0"
+$env:PYTHONUTF8 = "1"
+.\.venv\Scripts\semgrep.exe --version
+```
+
+The first command creates the environment, and pip installs the pinned Semgrep package and its dependencies there. `PYTHONUTF8` enables UTF-8 for Python in the current PowerShell session. The final command should report `1.190.0`. For automatic PR reports, the backend uses this CLI from the repository-root `.venv` or finds it on `PATH`. To use another installation, set `SEMGREP_EXECUTABLE` in the root `.env` to its full executable path. [Semgrep Quickstart](https://docs.semgrep.dev/getting-started/quickstart)
+
+The backend can read Semgrep JSON reports as validated findings with `parse_semgrep_results()`. See the [manual scanner and parser walkthrough](docs/LEARNING.md#step-44--integrate-semgrep-scan-results).
+
+### Gitleaks for Local Secret Scanning
+
+Gitleaks is a standalone CLI for detecting likely credentials in files and Git history. From the repository root in PowerShell, use Winget to install the Windows binary:
+
+```powershell
+winget install --id Gitleaks.Gitleaks --exact --version 8.30.1 --source winget
+```
+
+The flags select the exact package ID and version from the Winget community source. Open a fresh PowerShell terminal to pick up the updated `PATH`, then run `gitleaks version`. It should report `8.30.1`. [Gitleaks Winget manifest](https://github.com/microsoft/winget-pkgs/tree/master/manifests/g/Gitleaks/Gitleaks/8.30.1)
+
+Gitleaks must be available on `PATH` for AI review. Run `gitleaks version` in the same terminal you use to start the backend or the manual review script. ReviewPilot scans each snippet or patch locally before sending its code to Gemini, then replaces flagged lines with `[REDACTED]`. If Gitleaks is missing, times out, or cannot produce a usable report, that Gemini request is skipped. See the [scan and redaction walkthrough](docs/LEARNING.md#step-48--ensure-secret-scanning-precedes-external-ai-analysis).
+
+### Local Dependency Scanning with OSV-Scanner
+
+From the repository root in PowerShell, install the standalone OSV-Scanner executable and open a fresh terminal so it is available on `PATH`. [Official OSV-Scanner installation guide](https://google.github.io/osv-scanner/installation/#windows-winget)
+
+```powershell
+winget install --id Google.OSVScanner --exact --source winget
+```
+
+From the repository root in the fresh terminal, run:
+
+```powershell
+osv-scanner --version
+.\scripts\check-dependencies.ps1
+$LASTEXITCODE
+```
+
+The version command should show `2.x`. The local script asks OSV about the pinned package versions in `backend/requirements.txt` and `backend/requirements-dev.txt`. It uses `--no-resolve` to limit the check to the declared packages. A successful scan reports `0` for no known issues or `1` for findings. `127` means a general error and `128` means no packages were found. This check requires no running backend or PR. [OSV-Scanner return codes](https://google.github.io/osv-scanner/output/#return-codes)
+
+### Local Python Linting with Ruff
+
+Ruff is pinned in `backend/requirements-dev.txt`. After installing the development requirements, run these commands from the ReviewPilot repository root in PowerShell:
+
+```powershell
+.\backend\.venv\Scripts\ruff.exe --version
+.\backend\.venv\Scripts\ruff.exe check --no-cache backend
+```
+
+Expect `ruff 0.17.8` and `All checks passed!`. `check` lints the backend source and tests, `--no-cache` skips cache writes, and `backend/ruff.toml` selects the initial rules for common Python errors such as unused imports and undefined names. [Ruff configuration reference](https://docs.astral.sh/ruff/configuration/)
+
 ### GitHub Environment Variables
 
 The root `.env.example` documents settings for the GitHub integration. The outbound client in `backend/github_client.py` reads `GITHUB_TOKEN` from the process environment when it is created. With the variable unset, blank, or set to the example placeholder, the client omits the authorization header for public reads. `GITHUB_WEBHOOK_SECRET` is used to verify the signature of each incoming webhook.
@@ -228,7 +284,7 @@ load_dotenv("../.env")
 patches = asyncio.run(prepare_pull_request("Akash9634", "ReviewPilot-Demo-App", 1))
 ```
 
-Inspect the prepared patches locally before submitting them manually. For the controlled public demo, `print(patches)` displays the sanitized content. Basic pattern matching redacts common credential assignments, token formats, authentication headers and URL credentials. Sensitive filenames and private key blocks are omitted. This preliminary sanitizer cannot detect all secrets or confidential business data. Automatic AI review is intended for controlled, authorized demo code at this stage, and changes should be inspected before pushing them. Comprehensive scanning will be integrated on Day 4.
+Inspect the prepared patches locally before submitting them manually. For the controlled public demo, `print(patches)` displays the preliminarily sanitized content. Basic pattern matching redacts common credential assignments, token formats, authentication headers and URL credentials. Sensitive filenames and private key blocks are omitted. When you submit the patches for review, Gitleaks scans the code locally and flagged lines are redacted before the Gemini request. Scan rules cover detectable credential patterns. Automatic AI review is intended for controlled, authorized demo code, and changes should be inspected before pushing them.
 
 After checking that the prepared snapshot is suitable for Gemini, enter:
 
@@ -239,13 +295,15 @@ print(result.model_dump_json(indent=2))
 
 The result is a validated findings list. Line numbers refer to the submitted patch text at this stage.
 
-### Automatic PR Review Summary
+### Automatic Consolidated PR Report
 
 To test automatic AI review on the public demo repository, configure the root `.env` with `AI_REVIEW_REPOSITORIES=Akash9634/ReviewPilot-Demo-App` and `GEMINI_MODEL=gemini-3.5-flash-lite`. The Flash-Lite model returned a successful structured response during Step 3.9. Keep the GitHub token, webhook secret and Gemini key configured. The repository allowlist also enables automatic analysis for supported signed webhook deliveries.
 
-From the `backend` directory in PowerShell with the virtual environment active, stop and restart the running server using `python -m uvicorn main:app --host 127.0.0.1 --port 8000 --env-file ../.env`. Keep the VS Code port forward active. Push a controlled change with a potential bug to the existing demo PR branch. The resulting `synchronize` event should return HTTP 200 with `comment_status: "scheduled"` and `head_sha`. Check the PR conversation for a **ReviewPilot AI Review** comment containing the reviewed commit SHA, changed and reviewed file counts, severity totals, potential findings and suggested improvements. The comment arrives after Gemini returns. An unavailable AI service produces a failure summary for the attempted commit if the head is still current, while a successful empty review reports no findings. Repositories outside the allowlist continue to receive the count-only comment.
+From the `backend` directory in PowerShell with the virtual environment active, restart the server using `python -m uvicorn main:app --host 127.0.0.1 --port 8000 --env-file ../.env`. Keep the VS Code port forward active. Push a controlled change to the existing demo PR branch. The `synchronize` event should return HTTP 200 with `comment_status: "scheduled"` and `head_sha`. Check the PR conversation for **ReviewPilot PR Report** with the reviewed commit SHA and separate statuses for Gemini, Semgrep, and Gitleaks. A partial or failed check is labeled explicitly, and findings from other completed checks are still shown. Repositories outside the allowlist receive the count-only comment.
 
-Background tasks run in the server process and the AI review has a 120-second deadline. Keep the server running until the summary is published. All authorized review processing, including GitHub requests, runs after the acknowledgment. The task checks the PR head before and after retrieving changes and again before publishing. If the expected head cannot be verified or has changed, the task skips publishing its results. The background task maps valid added lines to actual new file line numbers and verifies the source filename before publishing inline review comments against the reviewed commit SHA. It checks the current head before every inline comment. In the PR, open **Files changed** to see these comments. Findings without a valid added-line location remain in the summary. The head checks and comment publication use separate API calls, so a new commit may still arrive between a check and a publish request. Each posted review explicitly identifies its commit. Persistent review history and duplicate prevention will be introduced later.
+Gitleaks scans the available PR patches. Semgrep uses the bundled API-key logging rule against changed Python files fetched by their Git blob SHA. Each security check is limited to 20 files and 30 seconds. Semgrep scans source files up to 256 KiB, and its local rule can match existing lines in changed files. ReviewPilot excludes patches it couldn’t safely scan or redact from Gemini, then checks the final text again at the Gemini boundary. The AI review has a 120-second deadline, and the summary shows up to 30 findings with totals for all findings.
+
+Keep the server running until the summary is published. The background task checks the PR head before and after retrieving changes and again before publishing. For Gemini findings on valid added lines, it verifies the originating filename, maps the patch line to the source file line, and checks the head before each inline comment. Open **Files changed** to see those comments. Each report identifies its commit because the head check and publish request are separate GitHub API calls.
 
 ## Running the Application
 
@@ -284,11 +342,15 @@ The `--env-file ../.env` option loads the root configuration file. Follow the [S
 
 With the backend running, use VS Code's Ports view to forward port 8000, set the visibility to Public, and copy the forwarded HTTPS address. In the demo repository's **Settings → Webhooks**, configure the address followed by `/webhooks/github`, JSON content, the same webhook secret as the backend, and the pull request event subscription.
 
-For publishing comments, configure a fine-grained personal access token restricted to the demo repository with **Pull requests → Read and write** permission. Add it as `GITHUB_TOKEN` in the root `.env` and restart Uvicorn so it loads the updated configuration.
+For publishing comments, configure a fine-grained personal access token restricted to the demo repository with **Pull requests → Read and write** permission. Semgrep also needs **Contents → Read** when fetching files from a private repository. Add the token as `GITHUB_TOKEN` in the root `.env` and restart Uvicorn so it loads the updated configuration. [GitHub comment permissions](https://docs.github.com/en/rest/issues/comments#create-an-issue-comment) · [GitHub blob permissions](https://docs.github.com/en/rest/git/blobs#get-a-blob)
 
 Push a change to a branch with an open PR or redeliver an existing PR event and check **Recent Deliveries**. For supported actions, the endpoint returns a successful acknowledgment containing the PR number and the status of comment publishing. A count-only comment returns `changed_file_count`, `comment_status: "published"` and a `comment_id`. An authorized AI review returns `comment_status: "scheduled"` and `head_sha`; file retrieval and summary publication take place in the background. A signed event without a head SHA returns `comment_status: "skipped_missing_head"` for an authorized review with a token. Check the PR conversation for the resulting comment. Keep VS Code and the backend running during the test.
 
 ## Running Automated Tests
+
+### Backend CI on GitHub
+
+The **Backend CI** workflow runs on pushes to `main` or `master` and on pull requests targeting either branch. A GitHub-hosted Ubuntu runner sets up Python 3.13, installs `backend/requirements-dev.txt`, and runs `python -m pytest -q` from `backend`. The tests mock external services and scanners. Once the workflow file has been pushed, open **Actions → Backend CI** in the ReviewPilot repository to see direct-push runs. For a PR, the job also appears under **Checks**. [GitHub workflow triggers](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#on)
 
 ### Backend Test Setup
 

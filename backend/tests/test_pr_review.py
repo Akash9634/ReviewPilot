@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 import pr_review
+import pr_security
 from review_models import ReviewResult
 
 
@@ -108,8 +109,8 @@ def test_review_prepared_patches_collects_findings_and_rechecks_sanitization(
 
     assert combined == result
     assert review.await_count == 2
-    review.assert_any_await('+password = "[REDACTED]"', file="calculator.py")
-    review.assert_any_await("+print(1)", file="other.py")
+    review.assert_any_await('+password = "[REDACTED]"', file="calculator.py", is_patch=True)
+    review.assert_any_await("+print(1)", file="other.py", is_patch=True)
 
 
 def test_no_reviewable_patches_returns_empty_result(monkeypatch, authorized_repository):
@@ -123,10 +124,9 @@ def test_no_reviewable_patches_returns_empty_result(monkeypatch, authorized_repo
 
 
 def test_review_summary_distinguishes_empty_review_and_no_reviewable_files():
-    result = ReviewResult(findings=[])
-
-    reviewed = pr_review.format_review_summary(result, 2, 1)
-    skipped = pr_review.format_review_summary(result, 2, 0)
+    shared = {"head_sha": "a" * 40, "changed_count": 2, "gitleaks_status": "completed", "semgrep_status": "skipped"}
+    reviewed = pr_review.format_review_summary([], reviewed_count=1, ai_status="completed", **shared)
+    skipped = pr_review.format_review_summary([], reviewed_count=0, ai_status="skipped", **shared)
 
     assert "Reviewable files analysed: **1**" in reviewed
     assert "Gemini reported no findings" in reviewed
@@ -178,6 +178,7 @@ def test_map_added_lines_rejects_incomplete_or_invalid_patches(patch):
 
 
 def test_inline_finding_must_match_the_file_sent_to_gemini(monkeypatch, authorized_repository):
+    monkeypatch.setattr(pr_security, "scan_code_locations", lambda patch: [])
     first_result = ReviewResult.model_validate({"findings": [{
         "file": "second.py", "line": 2, "category": "bug", "severity": "medium",
         "message": "Potential issue", "suggestion": "Fix the calculation",
