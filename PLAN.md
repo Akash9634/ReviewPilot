@@ -7,9 +7,9 @@ Build an AI-powered Pull Request Review, Security Analysis and Automated Quality
 ## Current Progress
 
 - Current day: Day 6
-- Current step: 6.3 — Create the first GitHub Actions workflow
+- Current step: 6.5 — Checkout the correct PR code
 - Project status: In progress
-- Last verified milestone: 6.2 — Understand workflows, jobs, steps and runners
+- Last verified milestone: 6.4 — Configure the demo repository's PR workflow
 
 Follow AGENTS.md throughout development.
 
@@ -196,9 +196,9 @@ Integrate automated testing into the Pull Request review lifecycle.
 
 - [x] 6.1 Understand CI/CD and GitHub Actions.
 - [x] 6.2 Understand workflows, jobs, steps and runners.
-- [ ] 6.3 Create the first GitHub Actions workflow. Workflow added and validated locally. First GitHub Actions run awaits the user's push.
-- [ ] 6.4 Configure the demo repository's PR workflow.
-- [ ] 6.5 Checkout the correct PR code.
+- [x] 6.3 Create the first GitHub Actions workflow.
+- [x] 6.4 Configure the demo repository's PR workflow.
+- [ ] 6.5 Checkout the correct PR code. Checkout and SHA verification validated locally. Hosted run awaits the user's push.
 - [ ] 6.6 Install dependencies in the CI environment.
 - [ ] 6.7 Start the demo application.
 - [ ] 6.8 Execute API automation tests.
@@ -377,3 +377,7 @@ Record unresolved development issues here.
 - Step 6.1 verified. The user explained that GitHub Actions runs the demo tests and ReviewPilot adds their results to the PR report.
 - Step 6.2 verified. The user identified the Pytest command as a step in the backend test job. The walkthrough covered the workflow trigger and the runner that executes the steps.
 - Step 6.3 implemented locally. ReviewPilot's Backend CI runs on pushes to `main` or `master` and on PRs targeting either branch. YAML validation and all 173 backend tests passed. Hosted verification is pending.
+- Step 6.3 verified on GitHub. The user's screenshot shows Backend CI run #1 succeeded after pushing commit `e8fa914` to `master`.
+- Step 6.4 implemented locally in the demo repository. The workflow targets PRs into `main`, and the job script printed the expected PR number and head SHA in a local check. Hosted verification is pending.
+- Step 6.4 verified on GitHub. The user's screenshot shows Demo PR CI run #1 succeeded and logged demo PR #1 with head commit `f5249db`.
+- Step 6.5 implemented locally. Demo PR CI checks out the event's head SHA, then verifies it with `git rev-parse HEAD`. Local validation passed for matching and mismatched SHAs. Hosted verification is pending.

@@ -1070,7 +1070,7 @@ The demo repository now has five Pytest and HTTPX API tests and one Playwright b
 
 # Day 6 — GitHub Actions and Quality Gates
 
-Status: In progress at Step 6.3.
+Status: In progress at Step 6.5.
 
 ## Step 6.1 — Understand CI/CD and GitHub Actions
 
@@ -1088,7 +1088,21 @@ A GitHub Actions workflow defines when automation starts and which jobs run. Our
 
 The `backend-tests` job uses a GitHub-hosted Ubuntu runner and read-only repository contents permission. `uses` runs a reusable GitHub Action. The checkout and Python setup actions are pinned to release commit SHAs, and checkout leaves no saved Git credentials for the test steps. `run` executes a command on the runner. The job installs the existing development requirements from the root and then runs Pytest with `working-directory: backend`, where the test imports resolve. No new local dependencies or repository secrets were needed. [Checkout v7.0.1](https://github.com/actions/checkout/releases/tag/v7.0.1) · [Setup Python v7.1.0](https://github.com/actions/setup-python/releases/tag/v7.1.0)
 
-The workflow parsed successfully in a local YAML check, and `python -m pytest -q` from `backend` reported `173 passed`. After the user commits and pushes the workflow, **Actions → Backend CI** should show the run for that commit and a successful **Run backend tests** step if the suite passes on Ubuntu. The hosted run remains to be verified.
+The workflow parsed successfully in a local YAML check, and `python -m pytest -q` from `backend` reported `173 passed`. The user confirmed the hosted workflow with a screenshot of **Backend CI** run #1. The push of commit `e8fa914` to `master` triggered the run, and GitHub reported **Success** for the `backend-tests` job. The screenshot shows a 27-second run. Open **backend-tests → Run backend tests** in GitHub to see Pytest's detailed output.
+
+## Step 6.4 — Configure the Demo Repository's PR Workflow
+
+`ReviewPilot-Demo-App/.github/workflows/demo-pr-ci.yml` defines **Demo PR CI**. The `pull_request` trigger watches PRs targeting `main` for `opened`, `synchronize`, and `reopened` events. Pushing another commit to the demo PR branch produces a `synchronize` event. The `pr-event` job uses a GitHub-hosted Ubuntu runner and prints the PR number and head SHA from GitHub's event data. These values enter the shell through environment variables. The metadata-only job needs no repository token permissions or new dependencies. Step 6.5 will add checkout of the head commit identified by this SHA. [GitHub workflow event types](https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#pull_request)
+
+Local verification parsed the YAML, checked the event configuration, and ran the shell script with sample PR metadata. It printed the expected PR number and SHA and failed when the SHA was missing. In the hosted verification, the user shared the **Demo PR CI → pr-event → Verify PR event** log. GitHub showed a successful job and printed **Demo PR #1** with head commit `f5249db`. The job verified event metadata. Step 6.5 will use the full SHA to check out the precise revision on the runner.
+
+## Step 6.5 — Checkout the Correct PR Code
+
+The demo workflow now passes `github.event.pull_request.head.sha` as the `ref` input to `actions/checkout`. The action places the files from that exact Git commit onto the runner. A branch can advance while a run is queued, while its original commit SHA stays fixed. ReviewPilot already uses the webhook's PR head SHA for code review, so later it can match the workflow result to the same revision. Checkout uses read-only repository contents permission and leaves no saved Git credentials in the working copy. [GitHub checkout by PR head SHA](https://github.com/actions/checkout#checkout-pull-request-head-commit-instead-of-merge-commit)
+
+`git rev-parse HEAD` prints the full SHA of the checked-out commit. Bash's `$(...)` captures that output into `checked_out_sha`, and `test "$checked_out_sha" = "$PR_HEAD_SHA"` exits successfully when the strings match. A mismatch fails the step before later test steps can run. No new local dependencies were added. Local YAML validation confirmed the checkout settings. The Bash verification passed using the current demo commit and failed with a deliberately different SHA.
+
+After pushing this change to the demo PR branch, open **Actions → Demo PR CI → pr-event → Verify checked-out commit** in the demo repository. Expect both 40-character SHAs to match and the step to show success. Hosted verification is pending.
 
 # Day 7 — Persistence and Dashboard
 
